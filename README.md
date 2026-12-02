@@ -1,4 +1,5 @@
 # JoeZ EPUB Writer
+下載JoeZ_epub_Writer.zip;直接以Chrome開啟壓縮檔內的JoeZ_epub_Writer.html即可獲得
 
 ### 產生 Word 改稿，來回校對 — 這裡負責讓你 10 秒看到成果
 **先在這裡搭骨架 · 轉成 Word 去改稿 · 改完丟回來看成果**
