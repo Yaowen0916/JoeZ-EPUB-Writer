@@ -1,6 +1,3 @@
-<<<<<<< HEAD
-<div align="center">
-
 # JoeZ EPUB Writer 
 
 ### Word 改稿，來回校對 — 這裡負責讓你 10 秒看到成果
@@ -8,11 +5,7 @@
 **先在這裡搭骨架 · 轉成 Word 去改稿 · 拖回來看成果 · 字型與 EPUB 交給 Python 版收尾**
 =======
 # JoeZ EPUB Writer
-下載JoeZ_epub_Writer.zip;直接以Chrome開啟壓縮檔內的JoeZ_epub_Writer.html即可獲得
->>>>>>> 8c56f1ada27333e8f00a468a4ebae2eb088fb003
-
 <br>
-
 ![Offline](https://img.shields.io/badge/Offline-離線可用-0f6b6b)
 ![HTML](https://img.shields.io/badge/HTML_版-免安裝-teal)
 ![Python](https://img.shields.io/badge/Python_版-字型縮減_·_EPUBCheck-3776ab)
@@ -23,17 +16,12 @@
 <br><br>
 
 **不是寫作軟體，也不是要取代 Word。**
-
 **它是小說作者的「出版前快速驗收工具」。**
 
-</div>
-
 ---
-
 ## 它在解決什麼問題？
 
 你一定遇過這種情況：
-
 > 在 Word 改到第 8 次，改到眼睛都花了，
 > 卻還是不知道——
 > **這本書在閱讀器上，到底長什麼樣子？**
