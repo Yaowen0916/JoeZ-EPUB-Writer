@@ -1,15 +1,5 @@
-<div align="center">
+
 # JoeZ EPUB Writer </div>
-
-<br>
-![Offline](https://img.shields.io/badge/Offline-離線可用-0f6b6b)
-![HTML](https://img.shields.io/badge/HTML_版-免安裝-teal)
-![Python](https://img.shields.io/badge/Python_版-字型縮減_·_EPUBCheck-3776ab)
-![EPUB 3](https://img.shields.io/badge/EPUB-3-7c4d25)
-![Vertical](https://img.shields.io/badge/直排-橫排皆可-2b241d)
-![Round Trip](https://img.shields.io/badge/往返-Word_·_zip_閉環-1b7a43)
-<br><br>
-
 
 ### Word 改稿，來回校對 — 這裡負責讓你 10 秒看到成果
 **先在這裡搭骨架 · 轉成 Word 去改稿 · 拖回來看成果 ·**
