@@ -16,7 +16,6 @@
 ![Round Trip](https://img.shields.io/badge/往返-Word_·_zip_閉環-1b7a43)
 
 <br><br>
-
 **不是寫作軟體，也不是要取代 Word。**
 
 **它是小說作者的「出版前快速驗收工具」。**
@@ -574,7 +573,6 @@ Python 版「檢查與匯出」→「建立標準資料夾」可一次建好。
 （HTML 版與 Python 版的「關於」頁都有同樣的內容。要修改：HTML 版改檔案裡的 `ABOUT` 常數，Python 版改 `joez_epub_writer/about.py`；填入 `https://` 開頭的網址，就會變成可點的連結。）
 
 ### 致謝
-
 這個工具是用 AI 協作、Vibe Coding 的方式開發的。謝謝 AI 陪我一起想流程、寫程式、改到運行無礙。
 想法是我的，痛點也是我的，AI 幫我把想法變成真的能用的工具。
 
