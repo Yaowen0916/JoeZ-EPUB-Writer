@@ -563,14 +563,11 @@ Python 版「檢查與匯出」→「建立標準資料夾」可一次建好。
 ### 作者 JoeZ
 
 **小說作者 / 獨立出版人。**
+方格子：https://vocus.cc/salon/JoeZ-Goods
+PuBu：https://www.pubu.com.tw/store/5647179
 
 一個人寫小說，寫完自己排版、獨自出書。
 這個工具就是為了解決自己的痛點寫的：故事改完了，想快點看到書長什麼樣子。
-
-- 方格子：我自己填寫
-- LinkedIn：我自己填寫
-
-（HTML 版與 Python 版的「關於」頁都有同樣的內容。要修改：HTML 版改檔案裡的 `ABOUT` 常數，Python 版改 `joez_epub_writer/about.py`；填入 `https://` 開頭的網址，就會變成可點的連結。）
 
 ### 致謝
 這個工具是用 AI 協作、Vibe Coding 的方式開發的。謝謝 AI 陪我一起想流程、寫程式、改到運行無礙。
