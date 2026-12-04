@@ -1,5 +1,5 @@
-
-# JoeZ EPUB Writer </div>
+# JoeZ EPUB Writer 
+=======
 
 ### Word 改稿，來回校對 — 這裡負責讓你 10 秒看到成果
 **先在這裡搭骨架 · 轉成 Word 去改稿 · 拖回來看成果 ·**
@@ -409,8 +409,8 @@ HTML 版「檢查與匯出」頁有完整的 EPUBCheck 流程與可複製指令�
 ```text
 工作資料夾/
 ├── run_writer.py                  # python run_writer.py＝Python 版視窗；加 --html＝啟動本機伺服器並開啟 HTML 版
-├── _start.bat                     # Windows 雙擊：Python 版視窗
-├── _start_html.bat                # Windows 雙擊：HTML 版
+├── !start.bat                     # Windows 雙擊：Python 版視窗
+├── !start_html.bat                # Windows 雙擊：HTML 版
 ├── joez_epub_writer/              # Python 版程式
 ├── JoeZ_epub_Writer_v2_9.html     # HTML 版，編輯與預覽
 ├── font/                          # 原始字型
