@@ -1,10 +1,7 @@
+<<<<<<< HEAD
+<div align="center">
 # JoeZ EPUB Writer 
-
-### Word 改稿，來回校對 — 這裡負責讓你 10 秒看到成果
-
-**先在這裡搭骨架 · 轉成 Word 去改稿 · 拖回來看成果 · 字型與 EPUB 交給 Python 版收尾**
 =======
-# JoeZ EPUB Writer
 <br>
 ![Offline](https://img.shields.io/badge/Offline-離線可用-0f6b6b)
 ![HTML](https://img.shields.io/badge/HTML_版-免安裝-teal)
@@ -12,16 +9,20 @@
 ![EPUB 3](https://img.shields.io/badge/EPUB-3-7c4d25)
 ![Vertical](https://img.shields.io/badge/直排-橫排皆可-2b241d)
 ![Round Trip](https://img.shields.io/badge/往返-Word_·_zip_閉環-1b7a43)
-
 <br><br>
+</div>
 
+### Word 改稿，來回校對 — 這裡負責讓你 10 秒看到成果
+**先在這裡搭骨架 · 轉成 Word 去改稿 · 拖回來看成果 ·**
 **不是寫作軟體，也不是要取代 Word。**
 **它是小說作者的「出版前快速驗收工具」。**
 
 ---
+
 ## 它在解決什麼問題？
 
 你一定遇過這種情況：
+
 > 在 Word 改到第 8 次，改到眼睛都花了，
 > 卻還是不知道——
 > **這本書在閱讀器上，到底長什麼樣子？**
@@ -553,7 +554,6 @@ Python 版「檢查與匯出」→「建立標準資料夾」可一次建好。
 ---
 
 ## 作者與致謝
-
 
 這個工具是用 AI 協作、Vibe Coding 的方式開發的。謝謝 AI 陪我一起想流程、寫程式、改到運行無礙。
 想法是我的，痛點也是我的，AI 幫我把想法變成真的能用的工具。
