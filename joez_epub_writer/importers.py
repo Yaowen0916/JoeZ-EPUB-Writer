@@ -10,11 +10,15 @@ import zipfile
 try:
     from .epub_builder import FONT_META, ext_of, stem_of
     from .font_subset import font_ini_lines, match_font_hint
-    from .models import AssetItem, BookMeta, Chapter, ProjectState
+    from .models import (
+        IMG_SIZE_INI, AssetItem, BookMeta, Chapter, ChapterImage, PageItem, ProjectState,
+    )
 except ImportError:  # 平面資料夾執行時
     from epub_builder import FONT_META, ext_of, stem_of  # type: ignore
     from font_subset import font_ini_lines, match_font_hint  # type: ignore
-    from models import AssetItem, BookMeta, Chapter, ProjectState  # type: ignore
+    from models import (  # type: ignore
+        IMG_SIZE_INI, AssetItem, BookMeta, Chapter, ChapterImage, PageItem, ProjectState,
+    )
 
 WNS = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
 
@@ -39,7 +43,105 @@ INI_KEYS = {
     "字型授權": "font_license",
     "主題": "subjects",
     "簡介": "summary",
+    "底圖填滿": "bg_fit",
+    "繪本": "picture_book",
+    "頁面尺寸": "pb_size",
+    "翻頁方向": "pb_dir",
+    "填滿方式": "pb_fit",
+    "背景色": "pb_bg",
+    "附版權頁": "pb_copy",
 }
+BOOL_ATTRS = {"picture_book", "pb_copy"}
+PAGE_STEM_RE = re.compile(r"^頁_(\d+)$")           # 繪本頁面圖：頁_001.png
+IMG_N_RE = re.compile(r"^(?P<base>.+)\.圖(?P<n>\d+)$")  # 章節的第 N 張圖：章名.圖2.png（第 1 張＝同名圖）
+
+
+def parse_image_ini(text: str) -> Dict[str, str]:
+    """章節插圖的 .ini：第一行＝替代文字；「說明：」＝圖說；「版面：」＝小／中／內文寬／滿版。"""
+    out = {"alt": "", "cap": "", "size": "auto"}
+    got = False
+    rev = {v: k for k, v in IMG_SIZE_INI.items()}
+    for raw in (text or "").lstrip("\ufeff").splitlines():
+        t = raw.strip()
+        if not t:
+            continue
+        m = re.match(r"^說明[：:]\s*(.*)$", t)
+        if m:
+            out["cap"] = m.group(1).strip()
+            continue
+        m = re.match(r"^版面[：:]\s*(.*)$", t)
+        if m:
+            out["size"] = rev.get(m.group(1).strip(), out["size"])
+            continue
+        if not got:
+            out["alt"] = t
+            got = True
+    return out
+
+
+def image_ini_text(im: ChapterImage) -> str:
+    """寫出章節插圖的 .ini 內容；沒有任何資訊回傳空字串（不必寫檔）。"""
+    rows: List[str] = []
+    if (im.alt or "").strip():
+        rows.append(re.sub(r"\s*\n\s*", " ", im.alt.strip()))
+    if (im.cap or "").strip():
+        rows.append("說明：" + re.sub(r"\s*\n\s*", " ", im.cap.strip()))
+    if im.size and im.size != "auto":
+        rows.append("版面：" + IMG_SIZE_INI.get(im.size, "內文寬"))
+    return ("\r\n".join(rows) + "\r\n") if rows else ""
+
+
+def parse_page_ini(text: str) -> Dict[str, str]:
+    """繪本頁面的 .ini：第一行＝替代文字（可含該頁文字）；「目錄：」＝目錄標題。"""
+    out = {"alt": "", "toc": ""}
+    got = False
+    for raw in (text or "").lstrip("\ufeff").splitlines():
+        t = raw.strip()
+        if not t:
+            continue
+        m = re.match(r"^目錄[：:]\s*(.*)$", t)
+        if m:
+            out["toc"] = m.group(1).strip()
+        elif not got:
+            out["alt"] = t
+            got = True
+    return out
+
+
+def page_ini_text(pg: PageItem) -> str:
+    rows: List[str] = []
+    if (pg.alt or "").strip():
+        rows.append(re.sub(r"\s*\n\s*", " ", pg.alt.strip()))
+    if (pg.toc or "").strip():
+        rows.append("目錄：" + pg.toc.strip())
+    return ("\r\n".join(rows) + "\r\n") if rows else ""
+
+
+def group_chapter_images(stem: str, images: Dict[str, AssetItem], inis: Dict[str, str]) -> List[ChapterImage]:
+    """從資料夾／zip 的圖片與 .ini 組出一章的插圖：「章名.png」＝圖1；「章名.圖N.png」＝圖N（同號時以 .圖N 為準）。"""
+    found: Dict[int, Tuple[AssetItem, str]] = {}
+    if stem in images:
+        found[1] = (images[stem], inis.get(stem, ""))
+    for key, item in images.items():
+        m = IMG_N_RE.match(key)
+        if m and m.group("base") == stem:
+            found[int(m.group("n"))] = (item, inis.get(key, ""))
+    out: List[ChapterImage] = []
+    for n in sorted(found):
+        item, ini_txt = found[n]
+        info = parse_image_ini(ini_txt)
+        out.append(ChapterImage(n=n, name=item.name, data=item.data, alt=info["alt"], cap=info["cap"], size=info["size"]))
+    return out
+
+
+def collect_pages(images: Dict[str, AssetItem], inis: Dict[str, str]) -> List[PageItem]:
+    """從圖片（頁_001.png …）與 .ini 組出繪本頁面，依頁號排序。"""
+    keyed = sorted((int(m.group(1)), k) for k in images for m in [PAGE_STEM_RE.match(k)] if m)
+    pages: List[PageItem] = []
+    for _n, k in keyed:
+        info = parse_page_ini(inis.get(k, ""))
+        pages.append(PageItem(name=images[k].name, data=images[k].data, alt=info["alt"], toc=info["toc"]))
+    return pages
 
 
 def decode_text(raw: bytes) -> str:
@@ -99,6 +201,8 @@ def parse_ini(text: str, meta: BookMeta) -> Dict[str, str]:
             meta.summary = val
             if not val:
                 multiline = []
+        elif attr in BOOL_ATTRS:
+            setattr(meta, attr, val.strip().lower() in ("1", "true", "yes", "是"))
         else:
             setattr(meta, attr, val)
     if multiline is not None:
@@ -133,6 +237,17 @@ def build_ini(state: ProjectState) -> str:
     for line in font_ini_lines(state.assets):
         k, v = line.split("：", 1)
         rows.append((k, v))
+    if m.bg_fit == "cover":
+        rows.append(("底圖填滿", "cover"))
+    if m.picture_book:
+        rows += [
+            ("繪本", "1"),
+            ("頁面尺寸", m.pb_size or "auto"),
+            ("翻頁方向", m.pb_dir or "ltr"),
+            ("填滿方式", m.pb_fit or "contain"),
+            ("背景色", m.pb_bg or "#ffffff"),
+            ("附版權頁", "1" if m.pb_copy else "0"),
+        ]
     out = [f"{k}：{v or ''}" for k, v in rows]
     for subj in re.split(r"[,，\n]", m.subjects or ""):
         if subj.strip():
@@ -302,6 +417,85 @@ def html_to_lines(raw: str) -> str:
     return c.strip()
 
 
+def is_picture_book_epub(raw: bytes) -> bool:
+    """是不是本工具（或其他）輸出的固定版式繪本 EPUB（OPF 有 rendition:layout＝pre-paginated）。"""
+    try:
+        with zipfile.ZipFile(io.BytesIO(raw)) as zf:
+            cx = decode_text(zf.read("META-INF/container.xml"))
+            m_op = re.search(r'full-path="([^"]+)"', cx)
+            if not m_op:
+                return False
+            opf_txt = decode_text(zf.read(m_op.group(1)))
+        return bool(re.search(r'rendition:layout[^>]*>\s*pre-paginated', opf_txt))
+    except Exception:
+        return False
+
+
+def import_picture_book_epub(raw: bytes, state: ProjectState) -> int:
+    """把固定版式繪本 EPUB 還原成頁面（每個 spine 頁取其圖片與替代文字）。回傳頁數；同時設定繪本模式與封面。"""
+    with zipfile.ZipFile(io.BytesIO(raw)) as zf:
+        names = set(zf.namelist())
+        cx = decode_text(zf.read("META-INF/container.xml"))
+        m_op = re.search(r'full-path="([^"]+)"', cx)
+        if not m_op or m_op.group(1) not in names:
+            raise ValueError("找不到 OPF（檔案結構不完整）")
+        opf_path = m_op.group(1)
+        base = posixpath.dirname(opf_path)
+        opf = ET.fromstring(zf.read(opf_path))
+        manifest: Dict[str, Dict[str, str]] = {}
+        for item in opf.findall(".//{*}item"):
+            href = item.attrib.get("href", "")
+            full = posixpath.normpath(posixpath.join(base, href)) if base else posixpath.normpath(href)
+            manifest[item.attrib.get("id", "")] = {"href": full, "mt": item.attrib.get("media-type", ""), "pr": item.attrib.get("properties", "")}
+        # 目錄標題（nav）：href → 標題
+        toc: Dict[str, str] = {}
+        for it in manifest.values():
+            if "nav" in it["pr"].split() and it["href"] in names:
+                nav = ET.fromstring(zf.read(it["href"]))
+                for a in nav.iter():
+                    if a.tag.split("}")[-1].lower() == "a" and a.attrib.get("href"):
+                        toc[posixpath.basename(a.attrib["href"])] = "".join(a.itertext()).strip()
+        pages: List[PageItem] = []
+        for ir in opf.findall(".//{*}itemref"):
+            it = manifest.get(ir.attrib.get("idref", ""))
+            if not it or it["href"] not in names or "html" not in it["mt"]:
+                continue
+            bn = posixpath.basename(it["href"])
+            if not re.match(r"^page_\d+\.xhtml$", bn):
+                continue  # 封面、版權頁、導覽不當成頁面
+            doc = ET.fromstring(zf.read(it["href"]))
+            im = next((x for x in doc.iter() if x.tag.split("}")[-1].lower() == "img"), None)
+            if im is None or not im.attrib.get("src"):
+                continue
+            img_path = posixpath.normpath(posixpath.join(posixpath.dirname(it["href"]), im.attrib["src"]))
+            if img_path not in names:
+                continue
+            t = toc.get(bn, "")
+            pages.append(PageItem(name=posixpath.basename(img_path), data=zf.read(img_path), alt=im.attrib.get("alt", "").strip(), toc="" if t == "開始閱讀" else t))
+        for it in manifest.values():
+            if "cover-image" in it["pr"] and it["href"] in names:
+                state.assets["cover"] = AssetItem(posixpath.basename(it["href"]), zf.read(it["href"]))
+        def _g(tag: str) -> str:
+            el = opf.find(f".//{{*}}{tag}")
+            return (el.text or "").strip() if el is not None else ""
+        m = state.meta
+        for attr, tag in (("title", "title"), ("author", "creator"), ("publisher", "publisher"), ("language", "language")):
+            if _g(tag):
+                setattr(m, attr, _g(tag))
+        if _g("date"):
+            m.pub_date = _g("date")[:7]
+        if _g("description"):
+            m.summary = _g("description")
+        opf_txt = ET.tostring(opf, encoding="unicode")
+        m.picture_book = True
+        m.pb_dir = "rtl" if 'page-progression-direction="rtl"' in opf_txt else "ltr"
+        res = re.search(r'original-resolution"[^>]*content="(\d+x\d+)"', opf_txt) or re.search(r'content="(\d+x\d+)"[^>]*original-resolution', opf_txt)
+        m.pb_size = res.group(1) if res else "auto"
+        m.pb_copy = any(posixpath.basename(it["href"]) == "copyright.xhtml" for it in manifest.values())
+        state.pages = pages
+        return len(pages)
+
+
 def import_epub_bytes(raw: bytes, state: ProjectState) -> List[Chapter]:
     with zipfile.ZipFile(io.BytesIO(raw)) as zf:
         names = set(zf.namelist())
@@ -367,24 +561,48 @@ def import_epub_bytes(raw: bytes, state: ProjectState) -> List[Chapter]:
             title_el = doc.find(".//{*}title")
             ctitle = ("".join(hd.itertext()) if hd is not None else ("".join(title_el.itertext()) if title_el is not None else f"第{k}章")).strip()
             lines: List[str] = []
-            for p in doc.findall(".//{*}body//{*}p"):
-                if "scene-break" in p.attrib.get("class", ""):
-                    if lines and lines[-1] != "":
-                        lines.append("")
-                else:
-                    t = _node_inline(p).replace("︙", "……").replace("︱︱", "——").replace("︱", "—").strip()
-                    if t:
-                        lines.append(t)
+            figs: List[Tuple[ET.Element, ET.Element]] = []  # (img 元素, 外框元素)
+            for el in doc.iter():
+                tag = el.tag.split("}")[-1].lower()
+                cls = el.attrib.get("class", "")
+                if tag == "figure" or (tag == "div" and "illustration" in cls.split()):
+                    im_el = next((x for x in el.iter() if x.tag.split("}")[-1].lower() == "img"), None)
+                    if im_el is not None:
+                        figs.append((im_el, el))
+                        lines.append(f"[[圖{len(figs)}]]")
+                elif tag == "p":
+                    if "scene-break" in cls:
+                        if lines and lines[-1] != "":
+                            lines.append("")
+                    else:
+                        t = _node_inline(el).replace("︙", "……").replace("︱︱", "——").replace("︱", "—").strip()
+                        if t:
+                            lines.append(t)
+            while lines and re.fullmatch(r"\[\[圖\d+\]\]", lines[-1]):
+                lines.pop()  # 結尾的圖本來就會放章末，不留標記
             ch = Chapter(title=ctitle, body="\n".join(lines).strip(), kind=kind_of(ctitle))
-            im = doc.find(".//{*}img")
-            if im is not None and im.attrib.get("src"):
-                img_path = posixpath.normpath(posixpath.join(posixpath.dirname(it["href"]), im.attrib["src"]))
-                if img_path in names:
-                    ch.img = AssetItem(name=posixpath.basename(img_path), data=zf.read(img_path))
-                    alt = im.attrib.get("alt", "")
-                    if alt.startswith(ctitle):
-                        alt = alt[len(ctitle) :]
-                    ch.alt = alt.strip()
+            if not figs:  # 第三方 EPUB：沿用舊行為，取第一張圖
+                im0 = doc.find(".//{*}img")
+                if im0 is not None and im0.attrib.get("src"):
+                    figs.append((im0, None))  # type: ignore[arg-type]
+            for n, (im_el, box) in enumerate(figs, 1):
+                src_attr = im_el.attrib.get("src", "")
+                if not src_attr:
+                    continue
+                img_path = posixpath.normpath(posixpath.join(posixpath.dirname(it["href"]), src_attr))
+                if img_path not in names:
+                    continue
+                alt = im_el.attrib.get("alt", "")
+                if alt.startswith(ctitle):
+                    alt = alt[len(ctitle) :]
+                cap = ""
+                size = "auto"
+                if box is not None:
+                    cap_el = next((x for x in box.iter() if "caption" in x.attrib.get("class", "").split() or x.tag.split("}")[-1].lower() == "figcaption"), None)
+                    cap = "".join(cap_el.itertext()).strip() if cap_el is not None else ""
+                    classes = box.attrib.get("class", "").split()
+                    size = next((c for c in ("sm", "md", "full") if c in classes), "auto")
+                ch.imgs.append(ChapterImage(n=n, name=posixpath.basename(img_path), data=zf.read(img_path), alt=alt.strip(), cap=cap, size=size))
             chapters.append(ch)
 
         for it in manifest.values():

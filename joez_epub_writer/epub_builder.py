@@ -10,10 +10,10 @@ import uuid
 import zipfile
 
 try:
-    from .models import BuildOptions, ProjectState
+    from .models import MARKER_LINE_RE, BuildOptions, ProjectState
     from . import font_subset
 except ImportError:  # 單檔 / 平面資料夾執行時
-    from models import BuildOptions, ProjectState
+    from models import MARKER_LINE_RE, BuildOptions, ProjectState  # type: ignore
     import font_subset  # type: ignore
 
 MIME_MAP = {
@@ -95,6 +95,11 @@ p.scene-break{text-indent:0;margin:0;height:1.1em}
 ul{line-height:2}
 div.illustration{text-align:center;margin-top:1.5em;margin-bottom:1.2em;text-indent:0;page-break-inside:avoid}
 div.illustration img{max-width:100%;max-height:75vh;height:auto;border-radius:4px}
+div.illustration.sm img{max-width:50%;max-height:40vh}
+div.illustration.md img{max-width:75%;max-height:60vh}
+div.illustration.full{margin:0;page-break-before:always;break-before:page;page-break-after:always;break-after:page}
+div.illustration.full img{max-width:100%;max-height:92vh;border-radius:0}
+div.caption{text-indent:0;text-align:center;font-size:.85em;margin-top:.5em;color:#555}
 """ + BOX_CSS
 
 V_CSS = """@page{margin:3% 4%}
@@ -104,6 +109,11 @@ p{text-indent:2em;margin-left:.45em;margin-right:0;word-wrap:break-word;overflow
 p.scene-break{text-indent:0;margin:0;width:1.1em}
 div.illustration{text-align:center;margin-right:1.5em;margin-left:1.5em;text-indent:0;page-break-inside:avoid}
 div.illustration img{max-height:75vh;width:auto;writing-mode:horizontal-tb}
+div.illustration.sm img{max-height:40vh}
+div.illustration.md img{max-height:60vh}
+div.illustration.full{margin:0;page-break-before:always;break-before:page;page-break-after:always;break-after:page}
+div.illustration.full img{max-height:92vh;border-radius:0}
+div.caption{text-indent:0;text-align:center;font-size:.85em;margin-right:.6em;color:#555}
 span.tcy{text-combine-upright:all;-webkit-text-combine:horizontal;-epub-text-combine:horizontal;text-indent:0}
 span.lat{letter-spacing:-.25em;padding-bottom:.25em;text-indent:0}
 span.latin-rotate{text-orientation:mixed;-webkit-text-orientation:mixed;-epub-text-orientation:mixed;text-combine-upright:none;-webkit-text-combine:none;text-indent:0;letter-spacing:0;white-space:normal;word-wrap:break-word;overflow-wrap:break-word}
@@ -241,7 +251,7 @@ def fix_vertical(text: str, vert: bool, opts: BuildOptions) -> str:
     return wrap_latin(text, opts)
 
 
-def render_lines(lines: List[str], vert: bool, opts: BuildOptions, label: str, warnings: List[str]) -> str:
+def render_lines(lines: List[str], vert: bool, opts: BuildOptions, label: str, warnings: List[str], offset: int = 0) -> str:
     out: List[str] = []
     open_stack: List[str] = []
     last_blank = False
@@ -252,7 +262,7 @@ def render_lines(lines: List[str], vert: bool, opts: BuildOptions, label: str, w
         if not s:
             if open_stack:
                 unclosed = "><".join(open_stack)
-                warnings.append(f"【{label}】第 {idx} 行附近：標籤 <{unclosed}> 沒有關閉，已自動補齊")
+                warnings.append(f"【{label}】第 {idx + offset} 行附近：標籤 <{unclosed}> 沒有關閉，已自動補齊")
                 open_stack = []
             if not last_blank:
                 out.append(sb)
@@ -274,8 +284,73 @@ def render_lines(lines: List[str], vert: bool, opts: BuildOptions, label: str, w
 
     if open_stack:
         unclosed = "><".join(open_stack)
-        warnings.append(f"【{label}】第 {len(lines)} 行附近：標籤 <{unclosed}> 沒有關閉，已自動補齊")
+        warnings.append(f"【{label}】第 {len(lines) + offset} 行附近：標籤 <{unclosed}> 沒有關閉，已自動補齊")
     return "".join(out)
+
+
+def split_body(body: str) -> List[Tuple[str, object]]:
+    """把內文依 [[圖N]] 標記行切開：[("txt", [行...]), ("img", N), ("txt", [...]), ...]（文字段與標記交替）。"""
+    segs: List[Tuple[str, object]] = []
+    cur: List[str] = []
+    for line in (body or "").splitlines():
+        m = MARKER_LINE_RE.match(line)
+        if m:
+            segs.append(("txt", cur))
+            segs.append(("img", int(m.group(1))))
+            cur = []
+        else:
+            cur.append(line)
+    segs.append(("txt", cur))
+    return segs
+
+
+def render_figure(im, path: str, label: str, vert: bool, opts: BuildOptions) -> str:
+    """章節插圖的 XHTML。版面 auto 時輸出與舊版（一章一圖）完全相同。"""
+    alt = (im.alt or "").strip()
+    cap = (im.cap or "").strip()
+    sz = f" {im.size}" if im.size in ("sm", "md", "full") else ""
+    if alt:
+        img = f'<img src="{path}" alt="{esc_attr((label + " " + alt).strip())}"/>'
+    else:
+        img = f'<img src="{path}" alt="" role="presentation"/>'
+    cap_html = f'\n<div class="caption">{fix_vertical(esc_text(cap), vert, opts)}</div>' if cap else ""
+    return f'<div class="illustration{sz}">{img}{cap_html}</div>\n'
+
+
+def image_dims(data: bytes):
+    """讀 PNG / JPEG 的像素尺寸 (寬, 高)；讀不到回傳 None。"""
+    try:
+        if data[:8] == b"\x89PNG\r\n\x1a\n" and len(data) >= 24:
+            return int.from_bytes(data[16:20], "big"), int.from_bytes(data[20:24], "big")
+        if data[:3] == b"\xff\xd8\xff":
+            i = 2
+            while i + 9 < len(data):
+                if data[i] != 0xFF:
+                    i += 1
+                    continue
+                mk = data[i + 1]
+                if mk == 0xFF:
+                    i += 1
+                    continue
+                if 0xC0 <= mk <= 0xCF and mk not in (0xC4, 0xC8, 0xCC):
+                    return int.from_bytes(data[i + 7 : i + 9], "big"), int.from_bytes(data[i + 5 : i + 7], "big")
+                if mk in (0xD8, 0x01) or 0xD0 <= mk <= 0xD7:
+                    i += 2
+                    continue
+                i += 2 + int.from_bytes(data[i + 2 : i + 4], "big")
+    except Exception:
+        pass
+    return None
+
+
+def pb_size(state: ProjectState) -> Tuple[int, int]:
+    """繪本頁面尺寸：meta.pb_size 寫了 WxH 就用；auto 則依第一頁（沒有頁面時用封面）的像素大小。"""
+    m = re.fullmatch(r"\s*(\d{3,5})\s*[x×*]\s*(\d{3,5})\s*", state.meta.pb_size or "", re.I)
+    if m:
+        return int(m.group(1)), int(m.group(2))
+    src = state.pages[0] if state.pages else state.assets.get("cover")
+    d = image_dims(src.data) if src is not None else None
+    return d if d and d[0] > 0 and d[1] > 0 else (1200, 1600)
 
 
 def _font_info(item, name_override: str, lic_override: str, warnings: List[str]) -> Tuple[str, str]:
@@ -371,6 +446,8 @@ def build_epub(
 
     字型分工：assets["fontR"] = 內文字型；assets["fontB"] = 標題字型（獨立字型家族，套用在章名與各級標題）。
     """
+    if mode == "pb" or state.meta.picture_book:
+        return build_picture_book(state)
     vert = mode == "ver"
     m = state.meta
     assets = state.assets
@@ -442,7 +519,8 @@ def build_epub(
     if vert:
         add("style/toc.css", hcss, "text/css", "css_toc")
     toc_css = "style/toc.css" if vert else "style/style.css"
-    add("style/front_matter.css", ff + FRONT_CSS.replace("__F__", f_h) + ov_h, "text/css", "css_front")
+    bg_css = "\nimg.front-bg-img{object-fit:cover}\n" if m.bg_fit == "cover" else ""
+    add("style/front_matter.css", ff + FRONT_CSS.replace("__F__", f_h) + ov_h + bg_css, "text/css", "css_front")
 
     bg_tag = ""
     if "bg" in assets:
@@ -567,23 +645,46 @@ def build_epub(
     for idx, ch in enumerate(state.chapters):
         ctitle = ch.title or f"第{idx + 1}章"
         ch_html = f"<h2>{fix_vertical(esc_text(ctitle), vert, opts)}</h2>\n"
-        ch_html += render_lines((ch.body or "").splitlines(), vert, opts, ctitle, warnings)
-        if ch.img:
+        if re.match(r"^第.+[章回節]", ctitle):
+            lab = ctitle
+        elif ch.num and ch.num > 0 and ch.kind == "chapter":
+            lab = f"第{ch.num}章 {ctitle}"
+        else:
+            lab = ctitle
+        by_n = {im.n: im for im in ch.imgs}
+        used_n: set = set()
+
+        def put_figure(im) -> str:
+            nonlocal img_cnt
             img_cnt += 1
-            p = f"images/illust_{img_cnt:03d}{img_ext(ch.img)}"
-            add(p, ch.img.data, mime_of(p), f"img_{img_cnt}")
-            if re.match(r"^第.+[章回節]", ctitle):
-                lab = ctitle
-            elif ch.num and ch.num > 0 and ch.kind == "chapter":
-                lab = f"第{ch.num}章 {ctitle}"
-            else:
-                lab = ctitle
-            alt = (ch.alt or "").strip()
-            if alt:
-                full_alt = esc_attr((lab + " " + alt).strip())
-                ch_html += f'<div class="illustration"><img src="{p}" alt="{full_alt}"/></div>\n'
-            else:
-                ch_html += f'<div class="illustration"><img src="{p}" alt="" role="presentation"/></div>\n'
+            fp = f"images/illust_{img_cnt:03d}{img_ext(im)}"
+            add(fp, im.data, mime_of(fp), f"img_{img_cnt}")
+            return render_figure(im, fp, lab, vert, opts)
+
+        segs = split_body(ch.body)
+        ln = 0
+        for k, (kind_, val) in enumerate(segs):
+            if kind_ == "img":
+                im = by_n.get(val)  # type: ignore[arg-type]
+                if im is not None and val not in used_n:
+                    used_n.add(val)  # type: ignore[arg-type]
+                    ch_html += put_figure(im)
+                ln += 1
+                continue
+            seg_lines = list(val)  # type: ignore[arg-type]
+            off = ln
+            ln += len(seg_lines)
+            if k > 0 and segs[k - 1][0] == "img":  # 標記前後的空行不算場景分隔
+                while seg_lines and not seg_lines[0].strip():
+                    seg_lines.pop(0)
+                    off += 1
+            if k < len(segs) - 1:
+                while seg_lines and not seg_lines[-1].strip():
+                    seg_lines.pop()
+            ch_html += render_lines(seg_lines, vert, opts, ctitle, warnings, off)
+        for im in ch.imgs:  # 沒有標記的圖：依序放章末
+            if im.n not in used_n:
+                ch_html += put_figure(im)
         fname = f"chap_{idx + 1:03d}.xhtml"
         add_page(fname, f"chap_{idx + 1}", ctitle, ch_html, "style/style.css")
         toc_links.append((fname, ctitle))
@@ -719,6 +820,211 @@ def build_epub(
     )
 
 
+def build_picture_book(state: ProjectState) -> BuiltEpub:
+    """繪本（固定版式 EPUB 3）：一張圖＝一頁，文字畫在圖裡；每頁有替代文字，可選目錄標題。
+
+    輸出 rendition:layout=pre-paginated，每頁一個 XHTML、viewport 寫入頁面尺寸；
+    封面（assets["cover"]）是第 1 頁，最後可附版權頁。不使用內嵌字型。
+    """
+    m = state.meta
+    assets = state.assets
+    warnings: List[str] = []
+    oebps_files: List[Tuple[str, bytes]] = []
+    manifest: List[Dict[str, str]] = []
+    spine: List[Dict[str, str]] = []
+    pages: List[Tuple[str, str]] = []
+    toc_links: List[Tuple[str, str]] = []
+    lang = m.language or "zh-TW"
+    rtl = m.pb_dir == "rtl"
+    fit = "cover" if m.pb_fit == "cover" else "contain"
+    bg = m.pb_bg if re.fullmatch(r"#[0-9a-fA-F]{6}", m.pb_bg or "") else "#ffffff"
+    pw, ph = pb_size(state)
+    ti = esc_attr(m.title or "未命名繪本")
+    au = esc_attr(m.author)
+    pu = esc_attr(m.publisher)
+
+    def add(href: str, data: bytes | str, mt: str, item_id: str, props: str = "") -> None:
+        raw = data.encode("utf-8") if isinstance(data, str) else data
+        oebps_files.append(("OEBPS/" + href, raw))
+        manifest.append({"id": item_id, "href": href, "mt": mt, "pr": props})
+
+    def xp(title: str, body: str) -> str:
+        return (
+            '<?xml version="1.0" encoding="utf-8"?>\n<!DOCTYPE html>\n'
+            '<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" '
+            f'lang="{esc_attr(lang)}" xml:lang="{esc_attr(lang)}">\n'
+            f'<head><meta charset="utf-8"/><title>{esc_attr(title)}</title>'
+            f'<meta name="viewport" content="width={pw}, height={ph}"/>'
+            '<link rel="stylesheet" type="text/css" href="style/pb.css"/></head>\n'
+            f"<body>\n{body}</body>\n</html>"
+        )
+
+    def page(file: str, item_id: str, title: str, body: str) -> None:
+        add(file, xp(title, body), "application/xhtml+xml", item_id)
+        spine.append({"id": item_id, "lin": ""})
+        pages.append((file, title))
+
+    fs = max(14, round(pw / 36))
+    css = (
+        f"html,body{{margin:0;padding:0;width:{pw}px;height:{ph}px;overflow:hidden;background-color:{bg}}}\n"
+        f"div.pg{{position:relative;width:{pw}px;height:{ph}px;overflow:hidden}}\n"
+        f"div.pg img{{display:block;width:{pw}px;height:{ph}px;object-fit:{fit}}}\n"
+        f"div.copy{{box-sizing:border-box;width:{pw}px;height:{ph}px;padding:8%;background-color:#fff;color:#111;"
+        f'font-family:"PingFang TC","Noto Sans TC","Microsoft JhengHei",sans-serif;font-size:{fs}px;line-height:1.7}}\n'
+        "div.copy p{margin:0 0 .8em}\n"
+    )
+    add("style/pb.css", css, "text/css", "css_pb")
+
+    if "cover" in assets:
+        cov = assets["cover"]
+        cp = "images/cover" + img_ext(cov)
+        add(cp, cov.data, mime_of(cp), "cover_img", "cover-image")
+        page("cover.xhtml", "cover", "封面", f'<div class="pg"><img src="{cp}" alt="{ti} 封面"/></div>\n')
+        toc_links.append(("cover.xhtml", "封面"))
+
+    for i, pg in enumerate(state.pages):
+        n = f"{i + 1:03d}"
+        ip = f"images/page_{n}{img_ext(pg)}"
+        add(ip, pg.data, mime_of(ip), f"pimg_{n}")
+        alt = (pg.alt or "").strip()
+        alt_attr = f'alt="{esc_attr(alt)}"' if alt else 'alt="" role="presentation"'
+        fname = f"page_{n}.xhtml"
+        page(fname, f"page_{n}", f"第 {i + 1} 頁", f'<div class="pg"><img src="{ip}" {alt_attr}/></div>\n')
+        tt = (pg.toc or "").strip()
+        if tt:
+            toc_links.append((fname, tt))
+        elif i == 0:
+            toc_links.append((fname, "開始閱讀"))
+
+    if m.pb_copy:
+        isbn_disp = (m.isbn or "").strip() or "待取得ISBN後補上"
+
+        def row(k: str, v: str) -> str:
+            return f"<p><strong>{k}</strong>{v}</p>\n"
+
+        copy_p = f"<p>{esc_attr(m.rendered_copyright)}</p>\n" if (m.copyright or "").strip() else ""
+        body = (
+            '<div class="copy">\n'
+            f"{row('書名：', ti)}"
+            f"{row('作者：', au) if m.author.strip() else ''}"
+            f"{row('聯絡資訊：', esc_attr(m.contact)) if m.contact else ''}"
+            f"{row('出版日期：', esc_attr(m.pub_date))}"
+            f"{row('版 次：', esc_attr(m.version))}"
+            f"{row('檔案格式：', 'EPUB（固定版式）')}"
+            f"{row('定 價：', esc_attr(m.price))}"
+            f"{row('ISBN：', esc_attr(isbn_disp))}"
+            f"{row('版權聲明：', '本書受著作權法保護。未經著作權人事先書面授權，不得以任何形式重製、散布、改作或公開傳輸本書全部或部分內容；法律另有規定者除外。')}"
+            f"{copy_p}"
+            f"{row('出版者：', pu) if m.publisher.strip() else ''}"
+            f"{row('出版者地址：', esc_attr(m.address)) if m.address else ''}"
+            "</div>\n"
+        )
+        page("copyright.xhtml", "copyright", "版權與作者資訊", body)
+        toc_links.append(("copyright.xhtml", "版權與作者資訊"))
+
+    li_html = "".join(f'<li><a href="{f}">{esc_attr(t)}</a></li>\n' for f, t in toc_links)
+    add(
+        "nav.xhtml",
+        (
+            '<?xml version="1.0" encoding="utf-8"?>\n<!DOCTYPE html>\n'
+            '<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" '
+            f'lang="{esc_attr(lang)}" xml:lang="{esc_attr(lang)}">\n'
+            '<head><meta charset="utf-8"/><title>目錄</title></head>\n'
+            f'<body>\n<nav epub:type="toc" id="toc"><h1>目錄</h1>\n<ol>\n{li_html}</ol></nav>\n</body>\n</html>'
+        ),
+        "application/xhtml+xml",
+        "nav",
+        "nav",
+    )
+
+    clean_isbn = re.sub(r"[^0-9X]", "", (m.isbn or "").upper())
+    uid = f"urn:isbn:{clean_isbn}" if len(clean_isbn) in (10, 13) else f"urn:uuid:{uuid.uuid5(uuid.NAMESPACE_DNS, f'{m.title}_{m.author}_pb')}"
+    ncx_points = "".join(
+        f'<navPoint id="np{i + 1}" playOrder="{i + 1}"><navLabel><text>{esc_attr(t)}</text></navLabel><content src="{f}"/></navPoint>\n'
+        for i, (f, t) in enumerate(toc_links)
+    )
+    add(
+        "toc.ncx",
+        '<?xml version="1.0" encoding="utf-8"?>\n<ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1">'
+        f'<head><meta name="dtb:uid" content="{uid}"/></head><docTitle><text>{ti}</text></docTitle><navMap>\n{ncx_points}</navMap></ncx>',
+        "application/x-dtbncx+xml",
+        "ncx",
+    )
+
+    md = re.search(r"(\d{4})[年\-](\d{1,2})", m.pub_date or "")
+    if md:
+        iso_date = f"{md.group(1)}-{int(md.group(2)):02d}-01"
+    elif re.fullmatch(r"\d{4}-\d{2}-\d{2}", m.pub_date or ""):
+        iso_date = m.pub_date
+    else:
+        iso_date = datetime.now().strftime("%Y-%m-%d")
+
+    meta_xml = (
+        f'<dc:identifier id="bookid">{uid}</dc:identifier>\n<dc:title>{ti}</dc:title>\n<dc:language>{esc_attr(lang)}</dc:language>\n'
+    )
+    if m.author.strip():
+        meta_xml += f"<dc:creator>{au}</dc:creator>\n"
+    if m.publisher.strip():
+        meta_xml += f"<dc:publisher>{pu}</dc:publisher>\n"
+    meta_xml += f"<dc:date>{iso_date}</dc:date>\n"
+    if (m.summary or "").strip():
+        clean_desc = re.sub(r"\s+", " ", m.summary).strip()
+        meta_xml += f"<dc:description>{esc_attr(clean_desc)}</dc:description>\n"
+    for subj in re.split(r"[,，\n]", m.subjects or ""):
+        if subj.strip():
+            meta_xml += f"<dc:subject>{esc_attr(subj.strip())}</dc:subject>\n"
+    if (m.series or "").strip():
+        meta_xml += f'<meta property="belongs-to-collection" id="coll1">{esc_attr(m.series.strip())}</meta>\n'
+        meta_xml += '<meta refines="#coll1" property="collection-type">series</meta>\n'
+        if (m.series_pos or "").strip():
+            meta_xml += f'<meta refines="#coll1" property="group-position">{esc_attr(m.series_pos.strip())}</meta>\n'
+    mod_ts = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    meta_xml += (
+        '<meta property="rendition:layout">pre-paginated</meta>\n'
+        '<meta property="rendition:orientation">auto</meta>\n'
+        '<meta property="rendition:spread">none</meta>\n'
+        '<meta name="fixed-layout" content="true"/>\n'
+        f'<meta name="original-resolution" content="{pw}x{ph}"/>\n'
+        f'<meta property="dcterms:modified">{mod_ts}</meta>\n'
+    )
+    if "cover" in assets:
+        meta_xml += '<meta name="cover" content="cover_img"/>\n'
+
+    man_xml = "\n".join(
+        f'<item id="{it["id"]}" href="{it["href"]}" media-type="{it["mt"]}"' + (f' properties="{it["pr"]}"' if it["pr"] else "") + "/>"
+        for it in manifest
+    )
+    sp_xml = "\n".join(f'<itemref idref="{sp["id"]}"/>' for sp in spine)
+    dir_attr = ' page-progression-direction="rtl"' if rtl else ""
+    opf_xml = (
+        '<?xml version="1.0" encoding="utf-8"?>\n'
+        f'<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="bookid" xml:lang="{esc_attr(lang)}">\n'
+        f'<metadata xmlns:dc="http://purl.org/dc/elements/1.1/">\n{meta_xml}</metadata>\n'
+        f"<manifest>\n{man_xml}\n</manifest>\n"
+        f'<spine toc="ncx"{dir_attr}>\n{sp_xml}\n</spine>\n</package>'
+    )
+    container_xml = (
+        '<?xml version="1.0" encoding="utf-8"?>\n'
+        '<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">'
+        '<rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles>'
+        "</container>"
+    )
+    all_files: List[Tuple[str, bytes]] = [
+        ("mimetype", b"application/epub+zip"),
+        ("META-INF/container.xml", container_xml.encode("utf-8")),
+        ("OEBPS/content.opf", opf_xml.encode("utf-8")),
+        *oebps_files,
+    ]
+    return BuiltEpub(
+        files=all_files,
+        file_map={k: v for k, v in all_files},
+        warnings=warnings,
+        pages=pages,
+        filename=f"{safe_filename(m.title)}_繪本.epub",
+        font_report=[],
+    )
+
+
 _TITLE_TAG_RE = re.compile(r"<(h[1-6])\b[^>]*>(.*?)</\1>", re.S | re.I)
 _TITLE_CLASS_RE = re.compile(r'<(\w+)\b[^>]*class="[^"]*\b(?:record-header|section-title)\b[^"]*"[^>]*>(.*?)</\1>', re.S | re.I)
 
@@ -737,7 +1043,7 @@ def collect_chars(state: ProjectState) -> Tuple[str, str]:
         "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
     )
     title: set = set()
-    for mode in ("hor", "ver"):
+    for mode in (("pb",) if state.meta.picture_book else ("hor", "ver")):
         b = build_epub(state, mode)
         for name, raw in b.files:
             if not name.endswith(".xhtml"):

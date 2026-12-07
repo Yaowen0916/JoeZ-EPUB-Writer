@@ -9,11 +9,11 @@ from typing import List, Tuple
 import xml.etree.ElementTree as ET
 
 try:
-    from .epub_builder import BuiltEpub, build_epub, used_chars
-    from .models import ProjectState
+    from .epub_builder import BuiltEpub, build_epub, image_dims, pb_size, used_chars
+    from .models import ProjectState, marker_numbers, strip_markers
 except ImportError:  # 單檔 / 平面資料夾執行時
-    from epub_builder import BuiltEpub, build_epub, used_chars
-    from models import ProjectState
+    from epub_builder import BuiltEpub, build_epub, image_dims, pb_size, used_chars  # type: ignore
+    from models import ProjectState, marker_numbers, strip_markers  # type: ignore
 
 
 def isbn_valid(code: str) -> bool:
@@ -84,6 +84,39 @@ def check_epub_spec(built: BuiltEpub) -> List[Tuple[str, str]]:
     return issues
 
 
+def _page_list(nums: List[int]) -> str:
+    return "、".join(str(n) for n in nums[:12]) + (f" …共 {len(nums)} 頁" if len(nums) > 12 else "")
+
+
+def check_picture_book(state: ProjectState) -> List[Tuple[str, str]]:
+    """繪本模式的專屬檢查：頁數、替代文字、檔案大小、圖片比例。"""
+    res: List[Tuple[str, str]] = []
+    pages = state.pages
+    if not pages:
+        return [("er", "繪本還沒有任何頁面（到「繪本頁面」加入圖片）")]
+    pw, ph = pb_size(state)
+    no_alt: List[int] = []
+    big: List[int] = []
+    odd: List[int] = []
+    for i, pg in enumerate(pages, 1):
+        if not (pg.alt or "").strip():
+            no_alt.append(i)
+        if len(pg.data) > 3_000_000:
+            big.append(i)
+        d = image_dims(pg.data)
+        if d and d[1] and abs(d[0] / d[1] - pw / ph) / (pw / ph) > 0.02:
+            odd.append(i)
+    cov = "（另有封面）" if "cover" in state.assets else ""
+    res.append(("ok", f"繪本共 {len(pages)} 頁{cov}；頁面尺寸 {pw}×{ph}，{'右翻' if state.meta.pb_dir == 'rtl' else '左翻'}"))
+    if no_alt:
+        res.append(("wn", f"第 {_page_list(no_alt)} 頁沒有替代文字。文字畫在圖裡時，請把該頁文字填進替代文字，視障讀者才讀得到"))
+    if big:
+        res.append(("wn", f"第 {_page_list(big)} 頁圖片超過 3 MB，偏大；建議壓縮，以免 EPUB 檔案過大"))
+    if odd:
+        res.append(("wn", f"第 {_page_list(odd)} 頁圖片比例和頁面尺寸（{pw}×{ph}）不同，會依「圖片填滿方式」留邊或裁切"))
+    return res
+
+
 def run_full_check(state: ProjectState) -> Tuple[List[Tuple[str, str]], int]:
     results: List[Tuple[str, str]] = []
     m = state.meta
@@ -108,23 +141,42 @@ def run_full_check(state: ProjectState) -> Tuple[List[Tuple[str, str]], int]:
         results.append(("wn", "沒有封面圖"))
     if not (m.summary or "").strip():
         results.append(("wn", "沒有故事簡介"))
-    if "fontR" not in state.assets and "fontB" not in state.assets:
+    pb = state.meta.picture_book
+    if not pb and "fontR" not in state.assets and "fontB" not in state.assets:
         results.append(("wn", "沒有內嵌字型，將使用閱讀器預設字型"))
 
-    for idx, ch in enumerate(state.chapters, 1):
-        if not (ch.body or "").strip():
-            results.append(("wn", f"第 {idx} 章「{ch.title}」沒有內容"))
-        if not (ch.title or "").strip():
-            results.append(("wn", f"第 {idx} 章沒有標題"))
-        if ch.img and not (ch.alt or "").strip():
-            results.append(("wn", f"「{ch.title}」的插圖沒有替代文字，將視為裝飾圖"))
+    if pb:
+        results.extend(check_picture_book(state))
+    else:
+        for idx, ch in enumerate(state.chapters, 1):
+            nm = f"第 {idx} 章「{ch.title}」"
+            ms = marker_numbers(ch.body)
+            ids = {im.n for im in ch.imgs}
+            if not strip_markers(ch.body).strip() and not ch.imgs:
+                results.append(("wn", f"{nm}沒有內容"))
+            if not (ch.title or "").strip():
+                results.append(("wn", f"第 {idx} 章沒有標題"))
+            for im in ch.imgs:
+                if not (im.alt or "").strip():
+                    results.append(("wn", f"{nm}的圖{im.n}沒有替代文字，將視為裝飾圖"))
+                if len(im.data) > 3_000_000:
+                    results.append(("wn", f"{nm}的圖{im.n}檔案 {len(im.data) / 1048576:.1f} MB，偏大；建議壓縮，以免 EPUB 檔案過大"))
+            for n in sorted({n for n in ms if ms.count(n) > 1}):
+                results.append(("wn", f"{nm}內文有重複的 [[圖{n}]]，只有第一個會生效"))
+            for n in sorted({n for n in ms if n not in ids}):
+                results.append(("wn", f"{nm}內文有 [[圖{n}]]，但這章沒有圖{n}，這個標記會被忽略"))
+            unplaced = [im for im in ch.imgs if im.n not in ms]
+            if unplaced and len(unplaced) < len(ch.imgs):
+                results.append(("wn", f"{nm}有 {len(unplaced)} 張圖沒有指定位置，會依序放在章末"))
+        titles = [c.title for c in state.chapters]
+        if len(set(titles)) < len(titles):
+            results.append(("wn", "有重複的章節標題"))
+        allimgs = [im for c in state.chapters for im in c.imgs]
+        if allimgs:
+            results.append(("ok", f"插圖共 {len(allimgs)} 張（其中滿版 {sum(1 for im in allimgs if im.size == 'full')} 張）"))
 
-    titles = [c.title for c in state.chapters]
-    if len(set(titles)) < len(titles):
-        results.append(("wn", "有重複的章節標題"))
-
-    for mode in ("hor", "ver"):
-        tag = "直版" if mode == "ver" else "橫版"
+    for mode in (("pb",) if pb else ("hor", "ver")):
+        tag = "繪本" if mode == "pb" else ("直版" if mode == "ver" else "橫版")
         built = build_epub(state, mode)
         for w in built.warnings:
             results.append(("wn", f"[{tag}] {w}"))

@@ -3,7 +3,7 @@ import base64
 import json
 import os
 from pathlib import Path
-from .models import AssetItem, BookMeta, BuildOptions, Chapter, FixOptions, ProjectState
+from .models import AssetItem, BookMeta, BuildOptions, Chapter, ChapterImage, FixOptions, PageItem, ProjectState
 
 DEFAULT_STATE_PATH = Path.home() / ".joez_epub_writer_autosave.json"
 
@@ -29,10 +29,17 @@ def save_state(state: ProjectState, path: Path = DEFAULT_STATE_PATH) -> None:
                 "body": c.body,
                 "num": c.num,
                 "stem": c.stem,
-                "alt": c.alt,
-                "img": {"name": c.img.name, "b64": base64.b64encode(c.img.data).decode("ascii")} if c.img else None,
+                "imgs": [
+                    {"n": im.n, "name": im.name, "alt": im.alt, "cap": im.cap, "size": im.size,
+                     "b64": base64.b64encode(im.data).decode("ascii")}
+                    for im in c.imgs
+                ],
             }
             for c in state.chapters
+        ],
+        "pages": [
+            {"name": pg.name, "alt": pg.alt, "toc": pg.toc, "b64": base64.b64encode(pg.data).decode("ascii")}
+            for pg in state.pages
         ],
     }
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -52,8 +59,14 @@ def load_state(path: Path = DEFAULT_STATE_PATH) -> ProjectState | None:
         }
         chapters = []
         for c in raw.get("chapters", []):
-            img_raw = c.get("img")
-            img = AssetItem(img_raw["name"], base64.b64decode(img_raw["b64"])) if img_raw else None
+            imgs = [
+                ChapterImage(n=int(d.get("n", i + 1)), name=d["name"], data=base64.b64decode(d["b64"]),
+                             alt=d.get("alt", ""), cap=d.get("cap", ""), size=d.get("size", "auto"))
+                for i, d in enumerate(c.get("imgs", []))
+            ]
+            old = c.get("img")  # 舊版存檔：一章一圖
+            if not imgs and old:
+                imgs = [ChapterImage(n=1, name=old["name"], data=base64.b64decode(old["b64"]), alt=c.get("alt", ""))]
             chapters.append(
                 Chapter(
                     id=c["id"],
@@ -62,8 +75,7 @@ def load_state(path: Path = DEFAULT_STATE_PATH) -> ProjectState | None:
                     body=c.get("body", ""),
                     num=c.get("num"),
                     stem=c.get("stem", ""),
-                    img=img,
-                    alt=c.get("alt", ""),
+                    imgs=imgs,
                 )
             )
         if not chapters:
@@ -72,6 +84,10 @@ def load_state(path: Path = DEFAULT_STATE_PATH) -> ProjectState | None:
             meta=meta,
             chapters=chapters,
             assets=assets,
+            pages=[
+                PageItem(name=d["name"], data=base64.b64decode(d["b64"]), alt=d.get("alt", ""), toc=d.get("toc", ""))
+                for d in raw.get("pages", [])
+            ],
             opts=opts,
             fix=fix,
             terms=raw.get("terms", ""),

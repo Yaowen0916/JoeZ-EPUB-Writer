@@ -1,13 +1,12 @@
 # -*- mode: python ; coding: utf-8 -*-
-from PyInstaller.utils.hooks import collect_submodules
 
 
 a = Analysis(
-    ['C:/Users/Paul/Documents/GitHub/JoeZ-EPUB-Writer/Python/run_writer.py'],
+    ['C:/Users/Paul/Desktop/Ultima/JoeZ_EPUB_Writer/run_writer.py'],
     pathex=[],
     binaries=[],
     datas=[],
-    hiddenimports=collect_submodules('fontTools') + ['brotli'],
+    hiddenimports=[],
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],

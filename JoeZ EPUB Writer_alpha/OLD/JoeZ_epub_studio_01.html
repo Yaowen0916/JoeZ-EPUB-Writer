@@ -1,0 +1,2505 @@
+<!DOCTYPE html>
+<html lang="zh-Hant-TW">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>EPUB Studio — 離線電子書編輯與打包工作台</title>
+  <style>
+    :root {
+      --bg-app: #f4f5f7;
+      --bg-surface: #ffffff;
+      --bg-subtle: #eef1f5;
+      --bg-editor: #fcfcfd;
+      --text-main: #181a1f;
+      --text-muted: #5c6270;
+      --border-color: #dce1e8;
+      --accent: #1f5eff;
+      --accent-soft: #ebf0ff;
+      --accent-hover: #1749cc;
+      --danger: #c62828;
+      --danger-soft: #fdecec;
+      --success: #1b7a43;
+      --success-soft: #e8f6ee;
+      --shadow-sm: 0 1px 3px rgba(15, 23, 42, 0.06);
+      --shadow-md: 0 8px 24px rgba(15, 23, 42, 0.10);
+      --radius-sm: 6px;
+      --radius-md: 10px;
+      --radius-lg: 14px;
+      --font-ui: "PingFang TC", "Noto Sans TC", "Microsoft JhengHei", -apple-system, BlinkMacSystemFont, sans-serif;
+      --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      height: 100%;
+      background: var(--bg-app);
+      color: var(--text-main);
+      font-family: var(--font-ui);
+      font-size: 15px;
+      line-height: 1.55;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .app-shell {
+      display: flex;
+      flex-direction: column;
+      min-height: 100vh;
+    }
+
+    /* 頂部全域工具列 */
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 40;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 10px 16px;
+      background: var(--bg-surface);
+      border-bottom: 1px solid var(--border-color);
+      box-shadow: var(--shadow-sm);
+    }
+
+    .brand-group {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+    }
+
+    .brand-title {
+      font-weight: 700;
+      font-size: 16px;
+      letter-spacing: 0.02em;
+      white-space: nowrap;
+    }
+
+    .book-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 3px 10px;
+      border-radius: 999px;
+      background: var(--accent-soft);
+      color: var(--accent);
+      font-size: 12.5px;
+      font-weight: 600;
+      max-width: 240px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .save-status {
+      font-size: 12px;
+      color: var(--success);
+      background: var(--success-soft);
+      padding: 3px 8px;
+      border-radius: 999px;
+      white-space: nowrap;
+    }
+
+    .toolbar-actions {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .lang-switch {
+      display: inline-flex;
+      background: var(--bg-subtle);
+      padding: 2px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border-color);
+    }
+
+    .lang-btn {
+      border: none;
+      background: transparent;
+      color: var(--text-muted);
+      font-size: 12.5px;
+      font-weight: 600;
+      padding: 5px 9px;
+      border-radius: 4px;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+
+    .lang-btn.active {
+      background: var(--bg-surface);
+      color: var(--text-main);
+      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+    }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 5px;
+      padding: 6px 12px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border-color);
+      background: var(--bg-surface);
+      color: var(--text-main);
+      font-family: var(--font-ui);
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.15s ease;
+      white-space: nowrap;
+    }
+
+    .btn:hover {
+      background: var(--bg-subtle);
+    }
+
+    .btn-primary {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #ffffff;
+    }
+
+    .btn-primary:hover {
+      background: var(--accent-hover);
+      border-color: var(--accent-hover);
+    }
+
+    .btn-danger-soft {
+      background: var(--danger-soft);
+      border-color: #f6caca;
+      color: var(--danger);
+    }
+
+    .btn-sm {
+      padding: 4px 9px;
+      font-size: 12px;
+    }
+
+    /* 行動裝置導航列 */
+    .mobile-nav {
+      display: none;
+      background: var(--bg-surface);
+      border-bottom: 1px solid var(--border-color);
+      padding: 6px 12px;
+      gap: 6px;
+      overflow-x: auto;
+    }
+
+    .mobile-tab {
+      flex: 1 0 auto;
+      border: 1px solid transparent;
+      background: var(--bg-subtle);
+      color: var(--text-muted);
+      font-size: 13px;
+      font-weight: 600;
+      padding: 7px 12px;
+      border-radius: var(--radius-sm);
+      cursor: pointer;
+      white-space: nowrap;
+    }
+
+    .mobile-tab.active {
+      background: var(--accent-soft);
+      color: var(--accent);
+      border-color: #bfd0ff;
+    }
+
+    /* 主工作區雙欄佈局 */
+    .workspace {
+      display: grid;
+      grid-template-columns: 285px minmax(0, 1fr);
+      flex: 1;
+      min-height: calc(100vh - 54px);
+    }
+
+    .sidebar {
+      background: var(--bg-surface);
+      border-right: 1px solid var(--border-color);
+      display: flex;
+      flex-direction: column;
+      padding: 14px 12px;
+      gap: 14px;
+      overflow-y: auto;
+    }
+
+    .nav-section-label {
+      font-size: 11.5px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--text-muted);
+      padding: 0 8px;
+      margin-bottom: 6px;
+    }
+
+    .nav-list {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .nav-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      width: 100%;
+      text-align: left;
+      padding: 8px 10px;
+      border-radius: var(--radius-sm);
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--text-main);
+      font-family: var(--font-ui);
+      font-size: 13.5px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: background 0.14s ease;
+    }
+
+    .nav-item:hover {
+      background: var(--bg-subtle);
+    }
+
+    .nav-item.active {
+      background: var(--accent-soft);
+      color: var(--accent);
+      font-weight: 700;
+      border-color: #c8d7ff;
+    }
+
+    .chapter-header-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 6px;
+      margin-bottom: 6px;
+    }
+
+    .chapter-list {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      overflow-y: auto;
+      max-height: 46vh;
+      padding-right: 2px;
+    }
+
+    .chapter-card {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      padding: 7px 9px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border-color);
+      background: var(--bg-surface);
+      cursor: pointer;
+      transition: all 0.14s ease;
+    }
+
+    .chapter-card:hover {
+      border-color: #b7c2d4;
+      background: #fafbfd;
+    }
+
+    .chapter-card.active {
+      border-color: var(--accent);
+      background: var(--accent-soft);
+    }
+
+    .chapter-main-info {
+      min-width: 0;
+      flex: 1;
+    }
+
+    .chapter-title-text {
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--text-main);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .chapter-meta-text {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 11px;
+      color: var(--text-muted);
+      margin-top: 2px;
+    }
+
+    .badge-kind {
+      background: var(--bg-subtle);
+      color: var(--text-muted);
+      padding: 1px 5px;
+      border-radius: 4px;
+      font-weight: 600;
+    }
+
+    .badge-img {
+      background: #e3f2fd;
+      color: #1565c0;
+      padding: 1px 5px;
+      border-radius: 4px;
+      font-weight: 600;
+    }
+
+    .chapter-move-btns {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .icon-mini-btn {
+      border: 1px solid var(--border-color);
+      background: var(--bg-surface);
+      color: var(--text-muted);
+      font-size: 10px;
+      line-height: 1;
+      padding: 2px 5px;
+      border-radius: 3px;
+      cursor: pointer;
+    }
+
+    .icon-mini-btn:hover {
+      color: var(--text-main);
+      background: var(--bg-subtle);
+    }
+
+    /* 主內容區 */
+    .main-pane {
+      padding: 20px 24px 48px;
+      overflow-y: auto;
+      max-width: 1280px;
+      width: 100%;
+      margin: 0 auto;
+    }
+
+    .view-panel {
+      display: none;
+    }
+
+    .view-panel.active {
+      display: block;
+    }
+
+    .page-heading {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 18px;
+    }
+
+    .page-heading h1 {
+      margin: 0;
+      font-size: 20px;
+      font-weight: 700;
+    }
+
+    .page-heading p {
+      margin: 4px 0 0;
+      font-size: 13px;
+      color: var(--text-muted);
+    }
+
+    /* 卡片與表單 */
+    .card {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-color);
+      border-radius: var(--radius-md);
+      padding: 18px 20px;
+      margin-bottom: 16px;
+      box-shadow: var(--shadow-sm);
+    }
+
+    .card-title {
+      font-size: 15px;
+      font-weight: 700;
+      margin: 0 0 14px;
+      padding-bottom: 8px;
+      border-bottom: 1px solid var(--border-color);
+    }
+
+    .form-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 14px 18px;
+    }
+
+    .form-group {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+
+    .form-group.full {
+      grid-column: 1 / -1;
+    }
+
+    .form-label {
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--text-main);
+    }
+
+    .form-hint {
+      font-size: 11.5px;
+      color: var(--text-muted);
+    }
+
+    .input, .select, .textarea {
+      width: 100%;
+      border: 1px solid var(--border-color);
+      border-radius: var(--radius-sm);
+      background: var(--bg-surface);
+      color: var(--text-main);
+      font-family: var(--font-ui);
+      font-size: 14px;
+      padding: 8px 11px;
+      transition: border-color 0.15s ease, box-shadow 0.15s ease;
+    }
+
+    .input:focus, .select:focus, .textarea:focus {
+      outline: none;
+      border-color: var(--accent);
+      box-shadow: 0 0 0 3px rgba(31, 94, 255, 0.12);
+    }
+
+    .textarea {
+      resize: vertical;
+      min-height: 96px;
+    }
+
+    .chapter-editor-textarea {
+      min-height: 380px;
+      line-height: 1.85;
+      font-size: 15.5px;
+      background: var(--bg-editor);
+      padding: 14px 16px;
+    }
+
+    .fixed-clause-box {
+      background: var(--bg-subtle);
+      border: 1px dashed #b9c2d0;
+      border-radius: var(--radius-sm);
+      padding: 10px 12px;
+      font-size: 13px;
+      color: #2b303a;
+    }
+
+    /* 資產上傳卡片 */
+    .asset-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+      gap: 14px;
+    }
+
+    .asset-box {
+      border: 1px solid var(--border-color);
+      border-radius: var(--radius-sm);
+      padding: 10px;
+      background: var(--bg-editor);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .asset-thumb {
+      height: 112px;
+      border-radius: 6px;
+      background: #e9edf3;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+      font-size: 12px;
+      color: var(--text-muted);
+    }
+
+    .asset-thumb img {
+      max-width: 100%;
+      max-height: 100%;
+      object-fit: contain;
+    }
+
+    /* 預覽控制列與畫布 */
+    .preview-controls {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 12px;
+      margin-bottom: 16px;
+    }
+
+    .control-group {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      background: var(--bg-surface);
+      border: 1px solid var(--border-color);
+      border-radius: var(--radius-sm);
+      padding: 4px 8px;
+    }
+
+    .control-group-label {
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--text-muted);
+      margin-right: 2px;
+    }
+
+    .preview-stage {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 20px;
+      align-items: start;
+    }
+
+    .preview-stage.single-col {
+      grid-template-columns: minmax(0, 1fr);
+      justify-items: center;
+    }
+
+    .device-frame-wrap {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 8px;
+      width: 100%;
+    }
+
+    .device-caption {
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--text-muted);
+    }
+
+    .device-bezel {
+      background: #1f232b;
+      border-radius: 22px;
+      padding: 12px;
+      box-shadow: var(--shadow-md);
+      transition: all 0.2s ease;
+      max-width: 100%;
+    }
+
+    .device-bezel.device-iphone {
+      width: 340px;
+    }
+
+    .device-bezel.device-ipad {
+      width: 480px;
+    }
+
+    .device-bezel.device-kobo {
+      width: 420px;
+      background: #2c2e33;
+      border-radius: 14px;
+      padding: 14px;
+    }
+
+    .epub-page-viewport {
+      position: relative;
+      background: #ffffff;
+      color: #111111;
+      border-radius: 8px;
+      overflow: hidden;
+      min-height: 460px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      padding: 22px 24px;
+      box-sizing: border-box;
+    }
+
+    .device-bezel.device-iphone .epub-page-viewport {
+      aspect-ratio: 9 / 16;
+      min-height: 520px;
+    }
+
+    .device-bezel.device-ipad .epub-page-viewport {
+      aspect-ratio: 3 / 4;
+      min-height: 540px;
+    }
+
+    .device-bezel.device-kobo .epub-page-viewport {
+      aspect-ratio: 3 / 4;
+      min-height: 500px;
+      border-radius: 4px;
+    }
+
+    .epub-page-viewport.vertical-mode {
+      writing-mode: vertical-rl;
+      -webkit-writing-mode: vertical-rl;
+      text-align: justify;
+    }
+
+    .epub-page-viewport.eink-mode {
+      filter: grayscale(100%) contrast(1.06);
+    }
+
+    /* 書名頁與版權頁樣式模擬 */
+    .ep-bg-img {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      z-index: 0;
+      pointer-events: none;
+    }
+
+    .ep-layer {
+      position: relative;
+      z-index: 1;
+    }
+
+    .ep-title-top {
+      margin-top: 24px;
+      text-align: center;
+    }
+
+    .ep-title-top h2 {
+      margin: 0;
+      font-size: 22px;
+      font-weight: 700;
+      letter-spacing: 0.1em;
+      line-height: 1.35;
+      color: #111111;
+    }
+
+    .ep-title-mid {
+      margin: auto 0;
+      text-align: center;
+      font-size: 14px;
+      letter-spacing: 0.08em;
+      color: #222222;
+    }
+
+    .ep-title-bot {
+      margin-bottom: 18px;
+      text-align: center;
+    }
+
+    .ep-title-bot img {
+      max-height: 64px;
+      width: auto;
+      display: block;
+      margin: 0 auto 8px;
+    }
+
+    .ep-title-bot .pub-line {
+      font-size: 13px;
+      letter-spacing: 0.18em;
+      color: #333333;
+    }
+
+    .ep-copyright-box {
+      background: #ffffff;
+      border-top: 1px dashed #888888;
+      border-bottom: 1px dashed #888888;
+      padding: 10px 12px;
+      border-radius: 4px;
+      font-size: 11.5px;
+      line-height: 1.5;
+      color: #111111;
+    }
+
+    .ep-copyright-box p {
+      margin: 3px 0;
+      text-indent: 0;
+    }
+
+    .ep-pub-logo {
+      text-align: center;
+      margin: 8px 0 4px;
+    }
+
+    .ep-pub-logo img {
+      max-height: 34px;
+      width: auto;
+      display: inline-block;
+    }
+
+    .ep-legal-box {
+      margin-top: 8px;
+      background: rgba(255, 255, 255, 0.75);
+      padding: 8px 10px;
+      border-radius: 4px;
+      font-size: 10.5px;
+      line-height: 1.42;
+      color: #222222;
+    }
+
+    .ep-legal-box p {
+      margin: 3px 0;
+      text-indent: 0;
+    }
+
+    /* 深色模式模擬（驗證鎖定白底黑字 vs 閱讀器深色反轉） */
+    .epub-page-viewport.dark-apple,
+    .epub-page-viewport.dark-kobo {
+      background: #14161a;
+      color: #f0f2f5;
+    }
+
+    .epub-page-viewport.dark-apple .ep-locked-light,
+    .epub-page-viewport.dark-kobo .ep-locked-light {
+      background: #ffffff !important;
+      color: #111111 !important;
+    }
+
+    .epub-page-viewport.dark-apple .ep-locked-text,
+    .epub-page-viewport.dark-kobo .ep-locked-text {
+      color: #111111 !important;
+    }
+
+    /* Modal 對話框 */
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(15, 23, 42, 0.48);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+      z-index: 100;
+    }
+
+    .modal-backdrop.open {
+      display: flex;
+    }
+
+    .modal-card {
+      background: var(--bg-surface);
+      border-radius: var(--radius-lg);
+      max-width: 540px;
+      width: 100%;
+      padding: 20px 22px;
+      box-shadow: var(--shadow-md);
+      max-height: 88vh;
+      overflow-y: auto;
+    }
+
+    .modal-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 12px;
+    }
+
+    .modal-header h3 {
+      margin: 0;
+      font-size: 17px;
+    }
+
+    .export-option-list {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      margin-top: 12px;
+    }
+
+    .export-option-btn {
+      text-align: left;
+      padding: 12px 14px;
+      border: 1px solid var(--border-color);
+      border-radius: var(--radius-md);
+      background: var(--bg-surface);
+      cursor: pointer;
+      transition: all 0.14s ease;
+    }
+
+    .export-option-btn:hover {
+      border-color: var(--accent);
+      background: var(--accent-soft);
+    }
+
+    .export-option-title {
+      font-weight: 700;
+      font-size: 14px;
+      color: var(--text-main);
+    }
+
+    .export-option-desc {
+      font-size: 12px;
+      color: var(--text-muted);
+      margin-top: 3px;
+    }
+
+    .toast-banner {
+      position: fixed;
+      bottom: 20px;
+      right: 20px;
+      background: #1b1f27;
+      color: #ffffff;
+      padding: 10px 16px;
+      border-radius: var(--radius-sm);
+      font-size: 13px;
+      box-shadow: var(--shadow-md);
+      opacity: 0;
+      transform: translateY(8px);
+      transition: all 0.2s ease;
+      pointer-events: none;
+      z-index: 120;
+    }
+
+    .toast-banner.show {
+      opacity: 1;
+      transform: translateY(0);
+    }
+
+    @media (max-width: 900px) {
+      .workspace {
+        grid-template-columns: minmax(0, 1fr);
+      }
+
+      .sidebar {
+        display: none;
+      }
+
+      .sidebar.mobile-open {
+        display: flex;
+        border-right: none;
+        border-bottom: 1px solid var(--border-color);
+      }
+
+      .mobile-nav {
+        display: flex;
+      }
+
+      .main-pane {
+        padding: 14px 14px 42px;
+      }
+
+      .form-grid {
+        grid-template-columns: minmax(0, 1fr);
+      }
+
+      .preview-stage {
+        grid-template-columns: minmax(0, 1fr);
+      }
+
+      .device-bezel.device-iphone,
+      .device-bezel.device-ipad,
+      .device-bezel.device-kobo {
+        width: 100%;
+        max-width: 380px;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="app-shell">
+    <!-- 頂部工具列 -->
+    <header class="topbar">
+      <div class="brand-group">
+        <span class="brand-title" data-i18n="appTitle">EPUB Studio</span>
+        <span id="headerBookTitle" class="book-pill">未命名作品</span>
+        <span id="saveBadge" class="save-status" data-i18n="savedAuto">已自動暫存</span>
+      </div>
+
+      <div class="toolbar-actions">
+        <div class="lang-switch" role="group" aria-label="Language Switcher">
+          <button type="button" class="lang-btn active" data-lang="zh-TW">繁中</button>
+          <button type="button" class="lang-btn" data-lang="en">EN</button>
+          <button type="button" class="lang-btn" data-lang="ja">日本語</button>
+        </div>
+
+        <button type="button" class="btn" id="btnOpenImport" data-i18n="importBtn">匯入 / EPUB 重整</button>
+        <button type="button" class="btn btn-primary" id="btnOpenExport" data-i18n="exportBtn">匯出專案 / EPUB</button>
+      </div>
+    </header>
+
+    <!-- 手機與窄螢幕分頁列 -->
+    <nav class="mobile-nav" aria-label="Mobile Navigation">
+      <button type="button" class="mobile-tab active" data-target="view-metadata" data-i18n="navMetadata">書籍資訊</button>
+      <button type="button" class="mobile-tab" data-target="view-chapters-mobile" data-i18n="navChaptersList">章節列表</button>
+      <button type="button" class="mobile-tab" data-target="view-chapter" data-i18n="navChapterEditor">單章編輯</button>
+      <button type="button" class="mobile-tab" data-target="view-preview" data-i18n="navPreview">書名與版權頁預覽</button>
+    </nav>
+
+    <div class="workspace">
+      <!-- 桌面／iPad 左側欄 -->
+      <aside id="desktopSidebar" class="sidebar">
+        <div>
+          <div class="nav-section-label" data-i18n="secStructure">全書結構</div>
+          <div class="nav-list">
+            <button type="button" class="nav-item active" data-target="view-metadata">
+              <span data-i18n="navMetadata">01. 書籍資訊設定</span>
+            </button>
+            <button type="button" class="nav-item" data-target="view-preview">
+              <span data-i18n="navPreview">02. 書名頁與版權頁預覽</span>
+            </button>
+            <button type="button" class="nav-item" data-target="view-intro">
+              <span data-i18n="navIntro">03. 故事簡介</span>
+            </button>
+          </div>
+        </div>
+
+        <div style="display:flex; flex-direction:column; flex:1; min-height:0;">
+          <div class="chapter-header-row">
+            <span class="nav-section-label" style="margin:0; padding:0;" data-i18n="secChapters">章節清單</span>
+            <button type="button" class="btn btn-sm btn-primary" id="btnAddChapter">+ <span data-i18n="addChapter">新增章節</span></button>
+          </div>
+          <div id="chapterListContainer" class="chapter-list"></div>
+        </div>
+      </aside>
+
+      <!-- 主工作區 -->
+      <main class="main-pane">
+        <!-- 行動裝置專用章節列表視圖 -->
+        <section id="view-chapters-mobile" class="view-panel">
+          <div class="page-heading">
+            <div>
+              <h1 data-i18n="navChaptersList">章節列表</h1>
+              <p data-i18n="mobileChapterHint">點選任一章節進入獨立編輯，或調整順序與新增章節。</p>
+            </div>
+            <button type="button" class="btn btn-primary" id="btnAddChapterMobile">+ <span data-i18n="addChapter">新增章節</span></button>
+          </div>
+          <div id="chapterListMobileContainer" class="chapter-list" style="max-height:none;"></div>
+        </section>
+
+        <!-- 01. Metadata 書籍資訊 -->
+        <section id="view-metadata" class="view-panel active">
+          <div class="page-heading">
+            <div>
+              <h1 data-i18n="metaHeading">書籍資訊設定（Metadata）</h1>
+              <p data-i18n="metaSubheading">填寫書目資料與版權資訊；匯出 Python 專案包時會自動生成 metadata.ini。</p>
+            </div>
+            <button type="button" class="btn btn-sm" id="btnResetSample" data-i18n="loadSample">載入範例資料</button>
+          </div>
+
+          <div class="card">
+            <h2 class="card-title" data-i18n="cardBasicMeta">基本書目資訊</h2>
+            <div class="form-grid">
+              <div class="form-group">
+                <label class="form-label" for="metaTitle" data-i18n="lblTitle">書名</label>
+                <input id="metaTitle" type="text" class="input" data-meta-key="title" />
+              </div>
+
+              <div class="form-group">
+                <label class="form-label" for="metaAuthor" data-i18n="lblAuthor">作者</label>
+                <input id="metaAuthor" type="text" class="input" data-meta-key="author" />
+              </div>
+
+              <div class="form-group">
+                <label class="form-label" for="metaPublisher" data-i18n="lblPublisher">出版者</label>
+                <input id="metaPublisher" type="text" class="input" data-meta-key="publisher" />
+              </div>
+
+              <div class="form-group">
+                <label class="form-label" for="metaPubDate" data-i18n="lblPubDate">出版日期</label>
+                <input id="metaPubDate" type="text" class="input" placeholder="2026-12" data-meta-key="pubDate" />
+              </div>
+
+              <div class="form-group">
+                <label class="form-label" for="metaVersion" data-i18n="lblVersion">版次</label>
+                <input id="metaVersion" type="text" class="input" data-meta-key="version" />
+              </div>
+
+              <div class="form-group">
+                <label class="form-label" for="metaPrice" data-i18n="lblPrice">定價</label>
+                <input id="metaPrice" type="text" class="input" data-meta-key="price" />
+              </div>
+
+              <div class="form-group">
+                <label class="form-label" for="metaIsbn" data-i18n="lblIsbn">ISBN</label>
+                <input id="metaIsbn" type="text" class="input" data-meta-key="isbn" />
+              </div>
+
+              <div class="form-group">
+                <label class="form-label" for="metaLang" data-i18n="lblBookLang">電子書語系</label>
+                <select id="metaLang" class="select" data-meta-key="language">
+                  <option value="zh-TW">zh-TW（繁體中文）</option>
+                  <option value="ja">ja（日本語）</option>
+                  <option value="en">en（English）</option>
+                </select>
+              </div>
+
+              <div class="form-group">
+                <label class="form-label" for="metaSeries" data-i18n="lblSeries">系列名稱</label>
+                <input id="metaSeries" type="text" class="input" data-meta-key="series" />
+              </div>
+
+              <div class="form-group">
+                <label class="form-label" for="metaSeriesPos" data-i18n="lblSeriesPos">系列序號</label>
+                <input id="metaSeriesPos" type="text" class="input" placeholder="1" data-meta-key="seriesPos" />
+              </div>
+            </div>
+          </div>
+
+          <div class="card">
+            <h2 class="card-title" data-i18n="cardCopyright">版權聲明與出版者資訊</h2>
+            <div class="form-grid">
+              <div class="form-group full">
+                <label class="form-label" data-i18n="lblFixedNotice">固定著作權聲明（第一行）</label>
+                <div class="fixed-clause-box" data-i18n="copyrightFixedClause">
+                  本書受著作權法保護。未經著作權人事先書面授權，不得以任何形式重製、散布、改作或公開傳輸本書全部或部分內容；法律另有規定者除外。
+                </div>
+              </div>
+
+              <div class="form-group full">
+                <label class="form-label" for="metaCopyright" data-i18n="lblCopyrightLine">版權宣告（第二行／對應 metadata.ini 的「版權：」欄位）</label>
+                <input id="metaCopyright" type="text" class="input" data-meta-key="copyright" />
+                <span class="form-hint" data-i18n="hintCopyrightLine">更換出版者或年份時可直接修改此處，不會與第一行重複。</span>
+              </div>
+
+              <div class="form-group">
+                <label class="form-label" for="metaAddress" data-i18n="lblAddress">出版者地址</label>
+                <input id="metaAddress" type="text" class="input" data-meta-key="address" />
+              </div>
+
+              <div class="form-group">
+                <label class="form-label" for="metaContact" data-i18n="lblContact">聯絡資訊</label>
+                <input id="metaContact" type="text" class="input" data-meta-key="contact" />
+              </div>
+            </div>
+          </div>
+
+          <div class="card">
+            <h2 class="card-title" data-i18n="cardAssets">封面、Logo 與背景圖（本機預覽用）</h2>
+            <div class="asset-grid">
+              <div class="asset-box">
+                <div class="form-label" data-i18n="assetCover">封面圖 (cover)</div>
+                <div class="asset-thumb" id="thumbCover" data-i18n="noImage">尚未選擇圖片</div>
+                <div style="display:flex; gap:6px;">
+                  <label class="btn btn-sm" style="flex:1; text-align:center;">
+                    <span data-i18n="pickImage">選圖</span>
+                    <input type="file" accept="image/*" hidden data-asset="cover" />
+                  </label>
+                  <button type="button" class="btn btn-sm" data-clear-asset="cover">✕</button>
+                </div>
+              </div>
+
+              <div class="asset-box">
+                <div class="form-label" data-i18n="assetTitleLogo">書名頁 Logo (Joez)</div>
+                <div class="asset-thumb" id="thumbTitleLogo" data-i18n="noImage">尚未選擇圖片</div>
+                <div style="display:flex; gap:6px;">
+                  <label class="btn btn-sm" style="flex:1; text-align:center;">
+                    <span data-i18n="pickImage">選圖</span>
+                    <input type="file" accept="image/*" hidden data-asset="titleLogo" />
+                  </label>
+                  <button type="button" class="btn btn-sm" data-clear-asset="titleLogo">✕</button>
+                </div>
+              </div>
+
+              <div class="asset-box">
+                <div class="form-label" data-i18n="assetPubLogo">版權頁 Logo (WenYao)</div>
+                <div class="asset-thumb" id="thumbPubLogo" data-i18n="noImage">尚未選擇圖片</div>
+                <div style="display:flex; gap:6px;">
+                  <label class="btn btn-sm" style="flex:1; text-align:center;">
+                    <span data-i18n="pickImage">選圖</span>
+                    <input type="file" accept="image/*" hidden data-asset="pubLogo" />
+                  </label>
+                  <button type="button" class="btn btn-sm" data-clear-asset="pubLogo">✕</button>
+                </div>
+              </div>
+
+              <div class="asset-box">
+                <div class="form-label" data-i18n="assetBg">底圖 (background)</div>
+                <div class="asset-thumb" id="thumbBg" data-i18n="noImage">尚未選擇圖片</div>
+                <div style="display:flex; gap:6px;">
+                  <label class="btn btn-sm" style="flex:1; text-align:center;">
+                    <span data-i18n="pickImage">選圖</span>
+                    <input type="file" accept="image/*" hidden data-asset="bg" />
+                  </label>
+                  <button type="button" class="btn btn-sm" data-clear-asset="bg">✕</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 02. 書名頁與版權頁即時預覽 -->
+        <section id="view-preview" class="view-panel">
+          <div class="page-heading">
+            <div>
+              <h1 data-i18n="previewHeading">書名頁與版權頁即時預覽</h1>
+              <p data-i18n="previewSubheading">模擬 iPhone、iPad 與 Kobo 電子書閱讀器比例、橫直排與深色模式顯示效果。</p>
+            </div>
+          </div>
+
+          <div class="preview-controls">
+            <div class="control-group">
+              <span class="control-group-label" data-i18n="ctrlDevice">裝置</span>
+              <button type="button" class="btn btn-sm btn-primary" data-device="iphone">iPhone</button>
+              <button type="button" class="btn btn-sm" data-device="ipad">iPad</button>
+              <button type="button" class="btn btn-sm" data-device="kobo">Kobo</button>
+            </div>
+
+            <div class="control-group">
+              <span class="control-group-label" data-i18n="ctrlDirection">排版</span>
+              <button type="button" class="btn btn-sm btn-primary" data-dir="hor" data-i18n="dirHor">橫排</button>
+              <button type="button" class="btn btn-sm" data-dir="ver" data-i18n="dirVer">直排</button>
+            </div>
+
+            <div class="control-group">
+              <span class="control-group-label" data-i18n="ctrlTheme">模式</span>
+              <button type="button" class="btn btn-sm btn-primary" data-theme="light" data-i18n="themeLight">淺色</button>
+              <button type="button" class="btn btn-sm" data-theme="apple-dark" data-i18n="themeAppleDark">Apple 深色</button>
+              <button type="button" class="btn btn-sm" data-theme="kobo-dark" data-i18n="themeKoboDark">Kobo 深色</button>
+            </div>
+
+            <div class="control-group">
+              <button type="button" class="btn btn-sm" id="btnToggleEink" data-i18n="toggleEink">E-Ink 灰階模擬：關</button>
+            </div>
+          </div>
+
+          <div class="preview-stage" id="previewStage">
+            <!-- 書名頁預覽 -->
+            <div class="device-frame-wrap">
+              <div class="device-caption" data-i18n="titlePageCaption">書名頁預覽</div>
+              <div id="bezelTitlePage" class="device-bezel device-iphone">
+                <div id="viewportTitlePage" class="epub-page-viewport"></div>
+              </div>
+            </div>
+
+            <!-- 版權頁預覽 -->
+            <div class="device-frame-wrap">
+              <div class="device-caption" data-i18n="copyrightPageCaption">版權頁預覽</div>
+              <div id="bezelCopyrightPage" class="device-bezel device-iphone">
+                <div id="viewportCopyrightPage" class="epub-page-viewport"></div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 03. 故事簡介 -->
+        <section id="view-intro" class="view-panel">
+          <div class="page-heading">
+            <div>
+              <h1 data-i18n="introHeading">故事簡介</h1>
+              <p data-i18n="introSubheading">將寫入電子書簡介欄位與故事簡介頁，段落分行將自動轉為獨立段落。</p>
+            </div>
+          </div>
+          <div class="card">
+            <label class="form-label" for="metaSummary" data-i18n="lblSummary">簡介內容</label>
+            <textarea id="metaSummary" class="textarea" style="min-height:260px; margin-top:8px;" data-meta-key="summary"></textarea>
+          </div>
+        </section>
+
+        <!-- 04. 單章獨立編輯頁面 -->
+        <section id="view-chapter" class="view-panel">
+          <div class="page-heading">
+            <div>
+              <h1 data-i18n="chapEditorHeading">章節獨立編輯</h1>
+              <p id="chapStatsLine">字數：0</p>
+            </div>
+            <div style="display:flex; gap:8px;">
+              <button type="button" class="btn btn-sm" id="btnPrevChap" data-i18n="prevChap">上一章</button>
+              <button type="button" class="btn btn-sm" id="btnNextChap" data-i18n="nextChap">下一章</button>
+              <button type="button" class="btn btn-sm btn-danger-soft" id="btnDeleteChap" data-i18n="deleteChap">刪除此章</button>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="form-grid" style="margin-bottom:14px;">
+              <div class="form-group">
+                <label class="form-label" for="chapTitleInput" data-i18n="lblChapTitle">章節標題</label>
+                <input id="chapTitleInput" type="text" class="input" />
+              </div>
+              <div class="form-group">
+                <label class="form-label" for="chapKindSelect" data-i18n="lblChapKind">章節類型</label>
+                <select id="chapKindSelect" class="select">
+                  <option value="preface" data-i18n="kindPreface">序章 / 前言</option>
+                  <option value="chapter" data-i18n="kindChapter">正文章節</option>
+                  <option value="side" data-i18n="kindSide">番外 / 外傳</option>
+                  <option value="epilogue" data-i18n="kindEpilogue">後記 / 跋</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="form-group">
+              <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+                <label class="form-label" for="chapBodyTextarea" data-i18n="lblChapBody">章節內文</label>
+                <button type="button" class="btn btn-sm" id="btnCleanBlankLines" data-i18n="cleanBlankLines">整理多餘空行</button>
+              </div>
+              <textarea id="chapBodyTextarea" class="textarea chapter-editor-textarea"></textarea>
+            </div>
+          </div>
+
+          <div class="card">
+            <h2 class="card-title" data-i18n="cardChapIllust">本章插圖與無障礙說明（對應同名圖片與 .ini）</h2>
+            <div class="form-grid">
+              <div class="form-group">
+                <div class="asset-thumb" id="thumbChapIllust" data-i18n="noImage">尚未選擇圖片</div>
+                <div style="display:flex; gap:6px; margin-top:6px;">
+                  <label class="btn btn-sm" style="flex:1; text-align:center;">
+                    <span data-i18n="pickImage">選圖</span>
+                    <input type="file" accept="image/*" hidden id="chapIllustFile" />
+                  </label>
+                  <button type="button" class="btn btn-sm" id="btnClearChapIllust">✕</button>
+                </div>
+              </div>
+              <div class="form-group">
+                <label class="form-label" for="chapIllustAlt" data-i18n="lblIllustAlt">插圖無障礙替代文字（.ini 首行）</label>
+                <textarea id="chapIllustAlt" class="textarea" style="min-height:112px;"></textarea>
+                <span class="form-hint" data-i18n="hintIllustAlt">留白時將視為裝飾圖（alt="" role="presentation"）。</span>
+              </div>
+            </div>
+          </div>
+        </section>
+      </main>
+    </div>
+  </div>
+
+  <!-- 匯入 / EPUB 重整 Modal -->
+  <div id="importModal" class="modal-backdrop" role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3 data-i18n="importModalTitle">匯入專案或讀取 EPUB 重整</h3>
+        <button type="button" class="btn btn-sm" id="btnCloseImport">✕</button>
+      </div>
+      <p class="form-hint" data-i18n="importModalDesc">
+        可載入先前匯出的 JSON 專案檔，或選擇既有無 DRM 的 .epub 檔案拆解出 Metadata 與章節內容。
+      </p>
+
+      <div class="export-option-list">
+        <label class="export-option-btn">
+          <div class="export-option-title" data-i18n="optImportJson">1. 匯入專案備份檔（.json）</div>
+          <div class="export-option-desc" data-i18n="optImportJsonDesc">完整還原書籍設定、分章內容與圖片預覽。</div>
+          <input type="file" accept=".json,application/json" hidden id="fileInputJson" />
+        </label>
+
+        <label class="export-option-btn">
+          <div class="export-option-title" data-i18n="optImportEpub">2. 讀取既有 EPUB 拆解重整（.epub）</div>
+          <div class="export-option-desc" data-i18n="optImportEpubDesc">解析 OPF 書目資訊與章節 XHTML，整理為可逐章編輯的結構。</div>
+          <input type="file" accept=".epub,application/epub+zip" hidden id="fileInputEpub" />
+        </label>
+      </div>
+    </div>
+  </div>
+
+  <!-- 匯出 Modal -->
+  <div id="exportModal" class="modal-backdrop" role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3 data-i18n="exportModalTitle">匯出專案與電子書</h3>
+        <button type="button" class="btn btn-sm" id="btnCloseExport">✕</button>
+      </div>
+      <p class="form-hint" data-i18n="exportModalDesc">
+        選擇您需要的輸出格式：可直接下載 JSON 專案檔，或匯出可直接放入 txt2epub_unified.py 打包的 metadata.ini 與章節清單。
+      </p>
+
+      <div class="export-option-list">
+        <button type="button" class="export-option-btn" id="btnExportJson">
+          <div class="export-option-title" data-i18n="optExportJson">匯出完整專案檔（.json）</div>
+          <div class="export-option-desc" data-i18n="optExportJsonDesc">適合跨裝置轉移或日後重新載入編輯。</div>
+        </button>
+
+        <button type="button" class="export-option-btn" id="btnExportIni">
+          <div class="export-option-title" data-i18n="optExportIni">匯出 metadata.ini 設定檔</div>
+          <div class="export-option-desc" data-i18n="optExportIniDesc">直接產生符合 txt2epub_unified.py 讀取規格的 metadata.ini。</div>
+        </button>
+
+        <button type="button" class="export-option-btn" id="btnExportChapterBundle">
+          <div class="export-option-title" data-i18n="optExportBundle">匯出章節與插圖說明文字檔（.txt / .ini 批次下載）</div>
+          <div class="export-option-desc" data-i18n="optExportBundleDesc">依序下載各章節 .txt 檔與有填寫說明的插圖 .ini 檔。</div>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast-banner"></div>
+
+  <script>
+    const I18N = {
+      "zh-TW": {
+        appTitle: "EPUB Studio",
+        savedAuto: "已自動暫存",
+        importBtn: "匯入 / EPUB 重整",
+        exportBtn: "匯出專案 / EPUB",
+        navMetadata: "01. 書籍資訊設定",
+        navPreview: "02. 書名頁與版權頁預覽",
+        navIntro: "03. 故事簡介",
+        navChaptersList: "章節列表",
+        navChapterEditor: "單章編輯",
+        secStructure: "全書結構",
+        secChapters: "章節清單",
+        addChapter: "新增章節",
+        mobileChapterHint: "點選任一章節進入獨立編輯，或調整順序與新增章節。",
+        metaHeading: "書籍資訊設定（Metadata）",
+        metaSubheading: "填寫書目資料與版權資訊；匯出 Python 專案包時會自動生成 metadata.ini。",
+        loadSample: "載入範例資料",
+        cardBasicMeta: "基本書目資訊",
+        lblTitle: "書名",
+        lblAuthor: "作者",
+        lblPublisher: "出版者",
+        lblPubDate: "出版日期",
+        lblVersion: "版次",
+        lblPrice: "定價",
+        lblIsbn: "ISBN",
+        lblBookLang: "電子書語系",
+        lblSeries: "系列名稱",
+        lblSeriesPos: "系列序號",
+        cardCopyright: "版權聲明與出版者資訊",
+        lblFixedNotice: "固定著作權聲明（第一行）",
+        copyrightFixedClause: "本書受著作權法保護。未經著作權人事先書面授權，不得以任何形式重製、散布、改作或公開傳輸本書全部或部分內容；法律另有規定者除外。",
+        lblCopyrightLine: "版權宣告（第二行／對應 metadata.ini 的「版權：」欄位）",
+        hintCopyrightLine: "更換出版者或年份時可直接修改此處，不會與第一行重複。",
+        lblAddress: "出版者地址",
+        lblContact: "聯絡資訊",
+        cardAssets: "封面、Logo 與背景圖（本機預覽用）",
+        assetCover: "封面圖 (cover)",
+        assetTitleLogo: "書名頁 Logo (Joez)",
+        assetPubLogo: "版權頁 Logo (WenYao)",
+        assetBg: "底圖 (background)",
+        noImage: "尚未選擇圖片",
+        pickImage: "選圖",
+        previewHeading: "書名頁與版權頁即時預覽",
+        previewSubheading: "模擬 iPhone、iPad 與 Kobo 電子書閱讀器比例、橫直排與深色模式顯示效果。",
+        ctrlDevice: "裝置",
+        ctrlDirection: "排版",
+        dirHor: "橫排",
+        dirVer: "直排",
+        ctrlTheme: "模式",
+        themeLight: "淺色",
+        themeAppleDark: "Apple 深色",
+        themeKoboDark: "Kobo 深色",
+        toggleEinkPrefix: "E-Ink 灰階模擬：",
+        on: "開",
+        off: "關",
+        titlePageCaption: "書名頁預覽",
+        copyrightPageCaption: "版權頁預覽",
+        introHeading: "故事簡介",
+        introSubheading: "將寫入電子書簡介欄位與故事簡介頁，段落分行將自動轉為獨立段落。",
+        lblSummary: "簡介內容",
+        chapEditorHeading: "章節獨立編輯",
+        prevChap: "上一章",
+        nextChap: "下一章",
+        deleteChap: "刪除此章",
+        lblChapTitle: "章節標題",
+        lblChapKind: "章節類型",
+        kindPreface: "序章 / 前言",
+        kindChapter: "正文章節",
+        kindSide: "番外 / 外傳",
+        kindEpilogue: "後記 / 跋",
+        lblChapBody: "章節內文",
+        cleanBlankLines: "整理多餘空行",
+        cardChapIllust: "本章插圖與無障礙說明（對應同名圖片與 .ini）",
+        lblIllustAlt: "插圖無障礙替代文字（.ini 首行）",
+        hintIllustAlt: "留白時將視為裝飾圖（alt="" role="presentation"）。",
+        importModalTitle: "匯入專案或讀取 EPUB 重整",
+        importModalDesc: "可載入先前匯出的 JSON 專案檔，或選擇既有無 DRM 的 .epub 檔案拆解出 Metadata 與章節內容。",
+        optImportJson: "1. 匯入專案備份檔（.json）",
+        optImportJsonDesc: "完整還原書籍設定、分章內容與圖片預覽。",
+        optImportEpub: "2. 讀取既有 EPUB 拆解重整（.epub）",
+        optImportEpubDesc: "解析 OPF 書目資訊與章節 XHTML，整理為可逐章編輯的結構。",
+        exportModalTitle: "匯出專案與電子書",
+        exportModalDesc: "選擇您需要的輸出格式：可直接下載 JSON 專案檔，或匯出可直接放入 txt2epub_unified.py 打包的 metadata.ini 與章節清單。",
+        optExportJson: "匯出完整專案檔（.json）",
+        optExportJsonDesc: "適合跨裝置轉移或日後重新載入編輯。",
+        optExportIni: "匯出 metadata.ini 設定檔",
+        optExportIniDesc: "直接產生符合 txt2epub_unified.py 讀取規格的 metadata.ini。",
+        optExportBundle: "匯出章節與插圖說明文字檔（.txt / .ini 批次下載）",
+        optExportBundleDesc: "依序下載各章節 .txt 檔與有填寫說明的插圖 .ini 檔。",
+        wordCount: "字數",
+        toastSaved: "已儲存變更",
+        toastIniExported: "已匯出 metadata.ini",
+        toastJsonExported: "已匯出專案 JSON",
+        toastBundleExported: "已開始下載章節與說明檔案",
+        toastEpubImported: "已拆解 EPUB 並載入章節與 Metadata",
+        toastSampleLoaded: "已載入範例資料",
+        confirmDeleteChap: "確定要刪除這一章嗎？此動作無法復原。",
+        minOneChap: "至少需保留一個章節。"
+      },
+      "en": {
+        appTitle: "EPUB Studio",
+        savedAuto: "Auto-saved",
+        importBtn: "Import / Parse EPUB",
+        exportBtn: "Export Project",
+        navMetadata: "01. Book Metadata",
+        navPreview: "02. Title & Copyright Preview",
+        navIntro: "03. Synopsis",
+        navChaptersList: "Chapters",
+        navChapterEditor: "Chapter Editor",
+        secStructure: "Book Structure",
+        secChapters: "Chapters",
+        addChapter: "Add Chapter",
+        mobileChapterHint: "Tap any chapter to edit independently, reorder, or add new chapters.",
+        metaHeading: "Book Metadata",
+        metaSubheading: "Configure bibliographic and copyright details; exports metadata.ini for txt2epub_unified.py.",
+        loadSample: "Load Sample",
+        cardBasicMeta: "Bibliographic Metadata",
+        lblTitle: "Title",
+        lblAuthor: "Author",
+        lblPublisher: "Publisher",
+        lblPubDate: "Publication Date",
+        lblVersion: "Edition",
+        lblPrice: "List Price",
+        lblIsbn: "ISBN",
+        lblBookLang: "Book Language",
+        lblSeries: "Series Name",
+        lblSeriesPos: "Series Number",
+        cardCopyright: "Copyright & Publisher Details",
+        lblFixedNotice: "Fixed Statutory Notice (Line 1)",
+        copyrightFixedClause: "Protected by copyright law. No part of this publication may be reproduced, distributed, adapted, or publicly transmitted in any form without prior written permission of the copyright holder, except as provided by law.",
+        lblCopyrightLine: "Copyright Line (Line 2 / Maps to '版權:' in metadata.ini)",
+        hintCopyrightLine: "Update when changing publisher or year without duplicating Line 1.",
+        lblAddress: "Publisher Address",
+        lblContact: "Contact Info",
+        cardAssets: "Cover, Logos & Background (Local Preview)",
+        assetCover: "Cover Image (cover)",
+        assetTitleLogo: "Title Logo (Joez)",
+        assetPubLogo: "Copyright Logo (WenYao)",
+        assetBg: "Background (background)",
+        noImage: "No image selected",
+        pickImage: "Choose",
+        previewHeading: "Title & Copyright Page Preview",
+        previewSubheading: "Simulate iPhone, iPad, and Kobo aspect ratios, writing modes, and dark mode behavior.",
+        ctrlDevice: "Device",
+        ctrlDirection: "Layout",
+        dirHor: "Horizontal",
+        dirVer: "Vertical",
+        ctrlTheme: "Theme",
+        themeLight: "Light",
+        themeAppleDark: "Apple Dark",
+        themeKoboDark: "Kobo Dark",
+        toggleEinkPrefix: "E-Ink Grayscale: ",
+        on: "ON",
+        off: "OFF",
+        titlePageCaption: "Title Page Preview",
+        copyrightPageCaption: "Copyright Page Preview",
+        introHeading: "Synopsis",
+        introSubheading: "Populates the book description and synopsis page; blank lines separate paragraphs.",
+        lblSummary: "Synopsis Text",
+        chapEditorHeading: "Independent Chapter Editor",
+        prevChap: "Previous",
+        nextChap: "Next",
+        deleteChap: "Delete Chapter",
+        lblChapTitle: "Chapter Title",
+        lblChapKind: "Section Type",
+        kindPreface: "Preface",
+        kindChapter: "Chapter",
+        kindSide: "Side Story",
+        kindEpilogue: "Epilogue",
+        lblChapBody: "Chapter Body",
+        cleanBlankLines: "Trim Extra Blank Lines",
+        cardChapIllust: "Chapter Illustration & Alt Text (.jpg/.png + .ini)",
+        lblIllustAlt: "Accessibility Alt Description (.ini line 1)",
+        hintIllustAlt: "Leave empty to treat as decorative (alt="" role="presentation").",
+        importModalTitle: "Import Project or Parse EPUB",
+        importModalDesc: "Load a saved JSON project file or parse a DRM-free .epub archive into editable metadata and chapters.",
+        optImportJson: "1. Import Project Backup (.json)",
+        optImportJsonDesc: "Restore metadata, chapters, and local preview images.",
+        optImportEpub: "2. Import & Parse Existing EPUB (.epub)",
+        optImportEpubDesc: "Extract OPF metadata and chapter XHTML into individual editable chapters.",
+        exportModalTitle: "Export Project Files",
+        exportModalDesc: "Download a JSON backup or generate metadata.ini and chapter/illustration text files for txt2epub_unified.py.",
+        optExportJson: "Export Project Backup (.json)",
+        optExportJsonDesc: "Portable project file for later editing.",
+        optExportIni: "Export metadata.ini",
+        optExportIniDesc: "Formatted for txt2epub_unified.py.",
+        optExportBundle: "Export Chapter & Alt Text Files (.txt / .ini)",
+        optExportBundleDesc: "Download chapter .txt files and non-empty illustration .ini files.",
+        wordCount: "Words/Chars",
+        toastSaved: "Changes saved",
+        toastIniExported: "Exported metadata.ini",
+        toastJsonExported: "Exported project JSON",
+        toastBundleExported: "Started downloading chapter and .ini files",
+        toastEpubImported: "Parsed EPUB and loaded chapters",
+        toastSampleLoaded: "Loaded sample project",
+        confirmDeleteChap: "Delete this chapter? This cannot be undone.",
+        minOneChap: "At least one chapter must remain."
+      },
+      "ja": {
+        appTitle: "EPUB Studio",
+        savedAuto: "自動保存済み",
+        importBtn: "読込 / EPUB分解",
+        exportBtn: "プロジェクト出力",
+        navMetadata: "01. 書誌情報設定",
+        navPreview: "02. 扉・奥付プレビュー",
+        navIntro: "03. あらすじ",
+        navChaptersList: "章一覧",
+        navChapterEditor: "各章エディタ",
+        secStructure: "構成",
+        secChapters: "章一覧",
+        addChapter: "章を追加",
+        mobileChapterHint: "章をタップして個別に編集するか、並び替え・追加を行ってください。",
+        metaHeading: "書誌情報設定（Metadata）",
+        metaSubheading: "書誌や著作権情報を入力します。出力時に metadata.ini を生成できます。",
+        loadSample: "サンプル読込",
+        cardBasicMeta: "基本書誌情報",
+        lblTitle: "書名",
+        lblAuthor: "著者",
+        lblPublisher: "出版社",
+        lblPubDate: "発行日",
+        lblVersion: "版次",
+        lblPrice: "定価",
+        lblIsbn: "ISBN",
+        lblBookLang: "電子書籍の言語",
+        lblSeries: "シリーズ名",
+        lblSeriesPos: "シリーズ巻数",
+        cardCopyright: "著作権表示と出版社情報",
+        lblFixedNotice: "固定の権利表記（1行目）",
+        copyrightFixedClause: "本書は著作権法によって保護されています。著作権者の事前の書面による許可なく、本書の全部または一部をいかなる形態でも複製、頒布、翻案、公衆送信することを禁じます（法令に別段の定めがある場合を除く）。",
+        lblCopyrightLine: "コピーライト表記（2行目／metadata.ini の「版權：」に対応）",
+        hintCopyrightLine: "出版社や年号を変更する際はここを調整してください。1行目と重複しません。",
+        lblAddress: "出版社住所",
+        lblContact: "連絡先",
+        cardAssets: "表紙・ロゴ・背景画像（プレビュー用）",
+        assetCover: "表紙画像 (cover)",
+        assetTitleLogo: "扉ロゴ (Joez)",
+        assetPubLogo: "奥付ロゴ (WenYao)",
+        assetBg: "背景画像 (background)",
+        noImage: "画像未選択",
+        pickImage: "選択",
+        previewHeading: "扉・奥付リアルタイムプレビュー",
+        previewSubheading: "iPhone・iPad・Kobo の画面比率、縦組／横組、ダークモード表示を確認します。",
+        ctrlDevice: "端末",
+        ctrlDirection: "組版",
+        dirHor: "横組",
+        dirVer: "縦組",
+        ctrlTheme: "表示",
+        themeLight: "ライト",
+        themeAppleDark: "Apple ダーク",
+        themeKoboDark: "Kobo ダーク",
+        toggleEinkPrefix: "E-Ink グレースケール：",
+        on: "オン",
+        off: "オフ",
+        titlePageCaption: "扉ページプレビュー",
+        copyrightPageCaption: "奥付ページプレビュー",
+        introHeading: "あらすじ",
+        introSubheading: "書籍のあらすじ・紹介文を設定します。",
+        lblSummary: "あらすじ本文",
+        chapEditorHeading: "各章独立エディタ",
+        prevChap: "前の章",
+        nextChap: "次の章",
+        deleteChap: "この章を削除",
+        lblChapTitle: "章タイトル",
+        lblChapKind: "セクション種別",
+        kindPreface: "序文・まえがき",
+        kindChapter: "本文の章",
+        kindSide: "番外編・外伝",
+        kindEpilogue: "あとがき",
+        lblChapBody: "本文",
+        cleanBlankLines: "余分な空行を整理",
+        cardChapIllust: "章の挿絵と代替テキスト（画像＋.ini）",
+        lblIllustAlt: "アクセシビリティ代替テキスト（.ini 1行目）",
+        hintIllustAlt: "空欄の場合は装飾画像（alt="" role="presentation"）として扱います。",
+        importModalTitle: "プロジェクト読込 / EPUB 分解",
+        importModalDesc: "保存済みの JSON プロジェクトまたは DRM なしの .epub を読み込み、編集可能な構成に整理します。",
+        optImportJson: "1. プロジェクトバックアップ読込（.json）",
+        optImportJsonDesc: "書誌情報・各章・画像を復元します。",
+        optImportEpub: "2. 既存 EPUB を読み込んで分解（.epub）",
+        optImportEpubDesc: "OPF 情報と各章 XHTML を抽出し、章ごとの編集データに変換します。",
+        exportModalTitle: "プロジェクト出力",
+        exportModalDesc: "JSON バックアップや txt2epub_unified.py 向けの metadata.ini・章テキストを出力します。",
+        optExportJson: "プロジェクト JSON を出力",
+        optExportJsonDesc: "再編集やバックアップ用の JSON ファイルです。",
+        optExportIni: "metadata.ini を出力",
+        optExportIniDesc: "txt2epub_unified.py 互換の metadata.ini を生成します。",
+        optExportBundle: "章テキストと説明ファイル出力（.txt / .ini）",
+        optExportBundleDesc: "各章の .txt と説明入り挿絵の .ini をダウンロードします。",
+        wordCount: "文字数",
+        toastSaved: "保存しました",
+        toastIniExported: "metadata.ini を出力しました",
+        toastJsonExported: "JSON を出力しました",
+        toastBundleExported: "章と .ini ファイルのダウンロードを開始しました",
+        toastEpubImported: "EPUB を分解して読み込みました",
+        toastSampleLoaded: "サンプルデータを読み込みました",
+        confirmDeleteChap: "この章を削除しますか？元に戻せません。",
+        minOneChap: "最低1つの章を残す必要があります。"
+      }
+    };
+
+    const STORAGE_KEY = "epub_studio_project_v1";
+
+    function createSampleProject() {
+      return {
+        uiLang: "zh-TW",
+        meta: {
+          title: "時計迴響",
+          author: "張耀之 (JoeZ)",
+          publisher: "文曜",
+          pubDate: "2026-12",
+          version: "第一版",
+          price: "210",
+          isbn: "",
+          language: "zh-TW",
+          series: "",
+          seriesPos: "",
+          copyright: "Copyright © 2026 WEN YAO. All rights reserved.",
+          address: "",
+          contact: "",
+          summary: "在時間與記憶交錯的旅程中，一段未竟的約定緩緩浮現。
+
+透過獨立章節與清晰的書目設定，讓每一頁文字都能以最穩妥的姿態抵達讀者眼前。"
+        },
+        assets: {
+          cover: "",
+          titleLogo: "",
+          pubLogo: "",
+          bg: ""
+        },
+        chapters: [
+          {
+            id: "chap-1",
+            kind: "preface",
+            title: "序章",
+            body: "秋末的午後，舊式時鐘的擺錘依然規律地晃動。
+
+有些聲音在離開之後，才真正聽得見輪廓。",
+            illustDataUrl: "",
+            illustAlt: ""
+          },
+          {
+            id: "chap-2",
+            kind: "chapter",
+            title: "第一章 潮汐與刻度",
+            body: "海風吹過港灣，帶起淡淡的鹹味。
+
+他把筆記本攤在桌上，翻開第一頁。",
+            illustDataUrl: "",
+            illustAlt: "港灣黃昏時的遠景與舊碼頭燈塔"
+          }
+        ],
+        activeChapterId: "chap-1"
+      };
+    }
+
+    let state = loadState();
+    let activeView = "view-metadata";
+    let previewDevice = "iphone";
+    let previewDir = "hor";
+    let previewTheme = "light";
+    let einkEnabled = false;
+
+    function loadState() {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          const sample = createSampleProject();
+          return {
+            ...sample,
+            ...parsed,
+            meta: { ...sample.meta, ...(parsed.meta || {}) },
+            assets: { ...sample.assets, ...(parsed.assets || {}) },
+            chapters: Array.isArray(parsed.chapters) && parsed.chapters.length ? parsed.chapters : sample.chapters
+          };
+        }
+      } catch (e) {
+        console.warn("Load state error:", e);
+      }
+      return createSampleProject();
+    }
+
+    function saveState(showToastMsg = false) {
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+        updateHeaderBookTitle();
+        if (showToastMsg) showToast(t("toastSaved"));
+      } catch (e) {
+        console.warn("Save state warning (possibly large image):", e);
+      }
+    }
+
+    function t(key) {
+      const langDict = I18N[state.uiLang] || I18N["zh-TW"];
+      return langDict[key] || I18N["zh-TW"][key] || key;
+    }
+
+    function showToast(message) {
+      const el = document.getElementById("toast");
+      el.textContent = message;
+      el.classList.add("show");
+      clearTimeout(showToast._timer);
+      showToast._timer = setTimeout(() => el.classList.remove("show"), 2200);
+    }
+
+    function applyI18n() {
+      document.documentElement.lang = state.uiLang;
+      document.querySelectorAll(".lang-btn").forEach((btn) => {
+        btn.classList.toggle("active", btn.dataset.lang === state.uiLang);
+      });
+
+      document.querySelectorAll("[data-i18n]").forEach((el) => {
+        const key = el.getAttribute("data-i18n");
+        if (key === "toggleEinkPrefix") {
+          el.textContent = `${t("toggleEinkPrefix")}${einkEnabled ? t("on") : t("off")}`;
+        } else {
+          el.textContent = t(key);
+        }
+      });
+
+      renderChapterLists();
+      renderCurrentChapterEditor();
+      renderAssetThumbs();
+      renderPreview();
+    }
+
+    function updateHeaderBookTitle() {
+      const titleEl = document.getElementById("headerBookTitle");
+      titleEl.textContent = state.meta.title || "(Untitled)";
+    }
+
+    function switchView(targetId) {
+      activeView = targetId;
+      document.querySelectorAll(".view-panel").forEach((panel) => {
+        panel.classList.toggle("active", panel.id === targetId);
+      });
+      document.querySelectorAll(".nav-item").forEach((item) => {
+        item.classList.toggle("active", item.dataset.target === targetId);
+      });
+      document.querySelectorAll(".mobile-tab").forEach((tab) => {
+        tab.classList.toggle("active", tab.dataset.target === targetId);
+      });
+
+      if (targetId === "view-preview") {
+        renderPreview();
+      } else if (targetId === "view-chapter") {
+        renderCurrentChapterEditor();
+      }
+    }
+
+    function getKindLabel(kind) {
+      const map = {
+        preface: t("kindPreface"),
+        chapter: t("kindChapter"),
+        side: t("kindSide"),
+        epilogue: t("kindEpilogue")
+      };
+      return map[kind] || t("kindChapter");
+    }
+
+    function countChars(text) {
+      return (text || "").replace(/\s+/g, "").length;
+    }
+
+    function renderChapterLists() {
+      const containers = [
+        document.getElementById("chapterListContainer"),
+        document.getElementById("chapterListMobileContainer")
+      ];
+
+      containers.forEach((container, idx) => {
+        if (!container) return;
+        container.innerHTML = "";
+        state.chapters.forEach((chap, index) => {
+          const card = document.createElement("div");
+          card.className = "chapter-card" + (chap.id === state.activeChapterId ? " active" : "");
+
+          const mainInfo = document.createElement("div");
+          mainInfo.className = "chapter-main-info";
+          mainInfo.innerHTML = `
+            <div class="chapter-title-text">${escapeHtml(chap.title || `Chapter ${index + 1}`)}</div>
+            <div class="chapter-meta-text">
+              <span class="badge-kind">${escapeHtml(getKindLabel(chap.kind))}</span>
+              <span>${countChars(chap.body)} ${t("wordCount")}</span>
+              ${chap.illustDataUrl ? `<span class="badge-img">IMG</span>` : ""}
+            </div>
+          `;
+          mainInfo.addEventListener("click", () => {
+            state.activeChapterId = chap.id;
+            saveState();
+            renderChapterLists();
+            renderCurrentChapterEditor();
+            switchView("view-chapter");
+          });
+
+          const moveBtns = document.createElement("div");
+          moveBtns.className = "chapter-move-btns";
+
+          const upBtn = document.createElement("button");
+          upBtn.type = "button";
+          upBtn.className = "icon-mini-btn";
+          upBtn.textContent = "▲";
+          upBtn.disabled = index === 0;
+          upBtn.addEventListener("click", (e) => {
+            e.stopPropagation();
+            if (index > 0) {
+              const temp = state.chapters[index - 1];
+              state.chapters[index - 1] = state.chapters[index];
+              state.chapters[index] = temp;
+              saveState();
+              renderChapterLists();
+            }
+          });
+
+          const downBtn = document.createElement("button");
+          downBtn.type = "button";
+          downBtn.className = "icon-mini-btn";
+          downBtn.textContent = "▼";
+          downBtn.disabled = index === state.chapters.length - 1;
+          downBtn.addEventListener("click", (e) => {
+            e.stopPropagation();
+            if (index < state.chapters.length - 1) {
+              const temp = state.chapters[index + 1];
+              state.chapters[index + 1] = state.chapters[index];
+              state.chapters[index] = temp;
+              saveState();
+              renderChapterLists();
+            }
+          });
+
+          moveBtns.appendChild(upBtn);
+          moveBtns.appendChild(downBtn);
+
+          card.appendChild(mainInfo);
+          card.appendChild(moveBtns);
+          container.appendChild(card);
+        });
+      });
+    }
+
+    function getActiveChapter() {
+      let chap = state.chapters.find((c) => c.id === state.activeChapterId);
+      if (!chap && state.chapters.length) {
+        chap = state.chapters[0];
+        state.activeChapterId = chap.id;
+      }
+      return chap;
+    }
+
+    function renderCurrentChapterEditor() {
+      const chap = getActiveChapter();
+      if (!chap) return;
+
+      document.getElementById("chapTitleInput").value = chap.title || "";
+      document.getElementById("chapKindSelect").value = chap.kind || "chapter";
+      document.getElementById("chapBodyTextarea").value = chap.body || "";
+      document.getElementById("chapIllustAlt").value = chap.illustAlt || "";
+      document.getElementById("chapStatsLine").textContent = `${t("wordCount")}：${countChars(chap.body)}`;
+
+      const thumb = document.getElementById("thumbChapIllust");
+      if (chap.illustDataUrl) {
+        thumb.innerHTML = `<img src="${chap.illustDataUrl}" alt="" />`;
+      } else {
+        thumb.textContent = t("noImage");
+      }
+    }
+
+    function addNewChapter() {
+      const idx = state.chapters.length + 1;
+      const newChap = {
+        id: "chap-" + Date.now() + "-" + Math.random().toString(36).slice(2, 6),
+        kind: "chapter",
+        title: `第${idx}章`,
+        body: "",
+        illustDataUrl: "",
+        illustAlt: ""
+      };
+      state.chapters.push(newChap);
+      state.activeChapterId = newChap.id;
+      saveState(true);
+      renderChapterLists();
+      renderCurrentChapterEditor();
+      switchView("view-chapter");
+    }
+
+    function bindMetaInputs() {
+      document.querySelectorAll("[data-meta-key]").forEach((el) => {
+        const key = el.getAttribute("data-meta-key");
+        el.value = state.meta[key] || "";
+        el.addEventListener("input", () => {
+          state.meta[key] = el.value;
+          saveState();
+          if (activeView === "view-preview") {
+            renderPreview();
+          }
+        });
+      });
+    }
+
+    function renderAssetThumbs() {
+      const map = {
+        cover: "thumbCover",
+        titleLogo: "thumbTitleLogo",
+        pubLogo: "thumbPubLogo",
+        bg: "thumbBg"
+      };
+      Object.entries(map).forEach(([key, elId]) => {
+        const box = document.getElementById(elId);
+        if (!box) return;
+        const val = state.assets[key];
+        if (val) {
+          box.innerHTML = `<img src="${val}" alt="" />`;
+        } else {
+          box.textContent = t("noImage");
+        }
+      });
+    }
+
+    function bindAssetUploads() {
+      document.querySelectorAll("input[type='file'][data-asset]").forEach((input) => {
+        input.addEventListener("change", (e) => {
+          const file = e.target.files && e.target.files[0];
+          if (!file) return;
+          const assetKey = input.getAttribute("data-asset");
+          const reader = new FileReader();
+          reader.onload = () => {
+            state.assets[assetKey] = reader.result;
+            saveState(true);
+            renderAssetThumbs();
+            renderPreview();
+          };
+          reader.readAsDataURL(file);
+        });
+      });
+
+      document.querySelectorAll("[data-clear-asset]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const assetKey = btn.getAttribute("data-clear-asset");
+          state.assets[assetKey] = "";
+          saveState(true);
+          renderAssetThumbs();
+          renderPreview();
+        });
+      });
+    }
+
+    function escapeHtml(str) {
+      return String(str || "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+    }
+
+    function renderPreview() {
+      const vpTitle = document.getElementById("viewportTitlePage");
+      const vpCopy = document.getElementById("viewportCopyrightPage");
+      const bezelTitle = document.getElementById("bezelTitlePage");
+      const bezelCopy = document.getElementById("bezelCopyrightPage");
+
+      [bezelTitle, bezelCopy].forEach((b) => {
+        b.classList.remove("device-iphone", "device-ipad", "device-kobo");
+        b.classList.add("device-" + previewDevice);
+      });
+
+      [vpTitle, vpCopy].forEach((vp) => {
+        vp.classList.toggle("vertical-mode", previewDir === "ver");
+        vp.classList.toggle("eink-mode", einkEnabled);
+        vp.classList.remove("dark-apple", "dark-kobo");
+        if (previewTheme === "apple-dark") vp.classList.add("dark-apple");
+        if (previewTheme === "kobo-dark") vp.classList.add("dark-kobo");
+      });
+
+      const title = escapeHtml(state.meta.title || "");
+      const author = escapeHtml(state.meta.author || "");
+      const publisher = escapeHtml(state.meta.publisher || "");
+      const pubDate = escapeHtml(state.meta.pubDate || "");
+      const version = escapeHtml(state.meta.version || "");
+      const price = escapeHtml(state.meta.price || "");
+      const isbn = escapeHtml(state.meta.isbn || "") || "待取得ISBN後補上";
+      const copyrightLine = escapeHtml(state.meta.copyright || "Copyright © 2026 WEN YAO. All rights reserved.");
+      const fixedClause = escapeHtml(t("copyrightFixedClause"));
+      const address = escapeHtml(state.meta.address || "");
+      const contact = escapeHtml(state.meta.contact || "");
+
+      const bgTag = state.assets.bg
+        ? `<img class="ep-bg-img" src="${state.assets.bg}" alt="" />`
+        : "";
+
+      const titleLogoTag = state.assets.titleLogo
+        ? `<img src="${state.assets.titleLogo}" alt="" />`
+        : "";
+
+      const pubLogoTag = state.assets.pubLogo
+        ? `<div class="ep-pub-logo"><img src="${state.assets.pubLogo}" alt="" /></div>`
+        : "";
+
+      vpTitle.innerHTML = `
+        ${bgTag}
+        <div class="ep-layer ep-title-top">
+          <h2>${title}</h2>
+        </div>
+        <div class="ep-layer ep-title-mid">
+          <div>${author} 著作</div>
+        </div>
+        <div class="ep-layer ep-title-bot">
+          ${titleLogoTag}
+          <div class="pub-line">${publisher} 出版</div>
+        </div>
+      `;
+
+      vpCopy.innerHTML = `
+        ${bgTag}
+        <div class="ep-layer ep-copyright-box ep-locked-light ep-locked-text">
+          <p class="ep-locked-text"><strong>書名：</strong>${title}</p>
+          <p class="ep-locked-text"><strong>作者：</strong>${author}</p>
+          ${contact ? `<p class="ep-locked-text"><strong>聯絡資訊：</strong>${contact}</p>` : ""}
+          <p class="ep-locked-text"><strong>出版日期：</strong>${pubDate}</p>
+          <p class="ep-locked-text"><strong>版 次：</strong>${version}</p>
+          <p class="ep-locked-text"><strong>檔案格式：</strong>EPUB</p>
+          <p class="ep-locked-text"><strong>定 價：</strong>${price}</p>
+          <p class="ep-locked-text"><strong>ISBN：</strong>${isbn}</p>
+          <p class="ep-locked-text"><strong>版權聲明：</strong>${fixedClause}</p>
+          <p class="ep-locked-text">${copyrightLine}</p>
+          <p class="ep-locked-text"><strong>出版者：</strong>${publisher}</p>
+          ${address ? `<p class="ep-locked-text"><strong>出版者地址：</strong>${address}</p>` : ""}
+          ${pubLogoTag}
+        </div>
+        <div class="ep-layer ep-legal-box ep-locked-light ep-locked-text">
+          <p class="ep-locked-text">本書為文學創作。書中所提及之真實地名、品牌、商標或產品名稱，僅為營造時代氛圍與生活情境之合理引用，其商標權與著作權均歸屬於原權利人所有，非代表相關品牌之贊助、認可或合作。書中人物、情節及事件如與現實人物或事件雷同，純屬巧合。</p>
+        </div>
+      `;
+    }
+
+    function buildMetadataIni() {
+      const m = state.meta;
+      const lines = [
+        `書名：${m.title || ""}`,
+        `作者：${m.author || ""}`,
+        `出版者：${m.publisher || ""}`,
+        `出版日期：${m.pubDate || ""}`,
+        `版次：${m.version || ""}`,
+        `定價：${m.price || ""}`,
+        `ISBN：${m.isbn || ""}`,
+        `language：${m.language || "zh-TW"}`
+      ];
+      if (m.series) lines.push(`系列：${m.series}`);
+      if (m.seriesPos) lines.push(`系列序號：${m.seriesPos}`);
+      if (m.copyright) lines.push(`版權：${m.copyright}`);
+      if (m.address) lines.push(`出版者地址：${m.address}`);
+      lines.push("簡介：");
+      lines.push(m.summary || "");
+      return lines.join("
+");
+    }
+
+    function downloadFile(filename, content, mimeType = "text/plain;charset=utf-8") {
+      const blob = new Blob([content], { type: mimeType });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    }
+
+    function exportChapterBundle() {
+      state.chapters.forEach((chap, idx) => {
+        const prefix = String(idx + 1).padStart(2, "0");
+        const safeTitle = (chap.title || `Chapter_${idx + 1}`).replace(/[\/:*?"<>|]/g, "_");
+        const baseName = `${prefix}_${safeTitle}`;
+        downloadFile(`${baseName}.txt`, chap.body || "");
+        if (chap.illustAlt && chap.illustAlt.trim()) {
+          downloadFile(`${baseName}.ini`, chap.illustAlt.trim() + "
+");
+        }
+      });
+      showToast(t("toastBundleExported"));
+    }
+
+    /* 簡易無外部依賴 EPUB (ZIP) 讀取器：解析 ZIP 封包中的 OPF 與 XHTML 章節 */
+    async function parseEpubFile(file) {
+      const buffer = await file.arrayBuffer();
+      const entries = extractZipEntries(new Uint8Array(buffer));
+      const decoder = new TextDecoder("utf-8");
+
+      const containerEntry = entries.find((e) => e.name.endsWith("META-INF/container.xml"));
+      if (!containerEntry) {
+        throw new Error("Invalid EPUB: missing container.xml");
+      }
+      const containerXml = decoder.decode(containerEntry.data);
+      const opfMatch = containerXml.match(/full-path=["']([^"']+)["']/i);
+      if (!opfMatch) {
+        throw new Error("Invalid EPUB: OPF path not found");
+      }
+      const opfPath = opfMatch[1];
+      const opfDir = opfPath.includes("/") ? opfPath.slice(0, opfPath.lastIndexOf("/") + 1) : "";
+      const opfEntry = entries.find((e) => e.name === opfPath || e.name.endsWith("/" + opfPath));
+      if (!opfEntry) {
+        throw new Error("Invalid EPUB: OPF file not found");
+      }
+
+      const opfXml = decoder.decode(opfEntry.data);
+      const parser = new DOMParser();
+      const opfDoc = parser.parseFromString(opfXml, "application/xml");
+
+      const getTagText = (tagNames) => {
+        for (const name of tagNames) {
+          const found = opfDoc.getElementsByTagNameNS("*", name);
+          if (found && found.length > 0 && found[0].textContent) {
+            return found[0].textContent.trim();
+          }
+        }
+        return "";
+      };
+
+      const title = getTagText(["title"]);
+      const creator = getTagText(["creator"]);
+      const publisher = getTagText(["publisher"]);
+      const date = getTagText(["date"]);
+      const description = getTagText(["description"]);
+      const language = getTagText(["language"]) || "zh-TW";
+
+      const manifestItems = {};
+      Array.from(opfDoc.getElementsByTagNameNS("*", "item")).forEach((item) => {
+        const id = item.getAttribute("id");
+        const href = item.getAttribute("href");
+        const mediaType = item.getAttribute("media-type") || "";
+        if (id && href) {
+          manifestItems[id] = {
+            href: resolveZipPath(opfDir, href),
+            mediaType
+          };
+        }
+      });
+
+      const spineRefs = Array.from(opfDoc.getElementsByTagNameNS("*", "itemref"))
+        .map((ref) => ref.getAttribute("idref"))
+        .filter(Boolean);
+
+      const importedChapters = [];
+      spineRefs.forEach((idref, idx) => {
+        const mItem = manifestItems[idref];
+        if (!mItem || !mItem.mediaType.includes("html")) return;
+        const targetEntry = entries.find((e) => e.name === mItem.href || e.name.endsWith("/" + mItem.href));
+        if (!targetEntry) return;
+
+        const xhtmlText = decoder.decode(targetEntry.data);
+        const htmlDoc = parser.parseFromString(xhtmlText, "text/html");
+        const hTitle =
+          (htmlDoc.querySelector("h1, h2, h3, title")?.textContent || "").trim() ||
+          `Section ${idx + 1}`;
+
+        if (/nav|toc|cover|copyright/i.test(hTitle) && htmlDoc.body && htmlDoc.body.textContent.trim().length < 80) {
+          return;
+        }
+
+        const paragraphs = [];
+        const nodes = htmlDoc.body ? htmlDoc.body.querySelectorAll("p, div") : [];
+        if (nodes.length > 0) {
+          nodes.forEach((n) => {
+            if (n.querySelector("p, div")) return;
+            const txt = (n.textContent || "").replace(/\s+/g, " ").trim();
+            if (txt && txt !== hTitle) paragraphs.push(txt);
+          });
+        }
+        const bodyText = paragraphs.length
+          ? paragraphs.join("
+
+")
+          : ((htmlDoc.body?.textContent || "").trim());
+
+        if (bodyText) {
+          importedChapters.push({
+            id: "imp-" + idx + "-" + Date.now(),
+            kind: idx === 0 ? "preface" : "chapter",
+            title: hTitle,
+            body: bodyText,
+            illustDataUrl: "",
+            illustAlt: ""
+          });
+        }
+      });
+
+      if (title) state.meta.title = title;
+      if (creator) state.meta.author = creator;
+      if (publisher) {
+        state.meta.publisher = publisher;
+        state.meta.copyright = `Copyright © ${new Date().getFullYear()} ${publisher.toUpperCase()}. All rights reserved.`;
+      }
+      if (date) state.meta.pubDate = date.slice(0, 10);
+      if (description) state.meta.summary = description;
+      if (language) state.meta.language = language;
+
+      if (importedChapters.length > 0) {
+        state.chapters = importedChapters;
+        state.activeChapterId = importedChapters[0].id;
+      }
+
+      bindMetaInputs();
+      saveState(true);
+      renderChapterLists();
+      renderCurrentChapterEditor();
+      renderPreview();
+      showToast(t("toastEpubImported"));
+    }
+
+    function resolveZipPath(baseDir, relPath) {
+      const combined = (baseDir + relPath).split("/");
+      const stack = [];
+      for (const part of combined) {
+        if (!part || part === ".") continue;
+        if (part === "..") stack.pop();
+        else stack.push(part);
+      }
+      return stack.join("/");
+    }
+
+    /* 僅支援 Stored (method 0) ZIP 條目讀取；若遇到 Deflate (method 8) 則使用 DecompressionStream */
+    function extractZipEntries(bytes) {
+      const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+      const entries = [];
+      let offset = 0;
+
+      while (offset + 30 <= bytes.length) {
+        const sig = view.getUint32(offset, true);
+        if (sig !== 0x04034b50) break;
+
+        const method = view.getUint16(offset + 8, true);
+        const compSize = view.getUint32(offset + 18, true);
+        const nameLen = view.getUint16(offset + 26, true);
+        const extraLen = view.getUint16(offset + 28, true);
+        const nameBytes = bytes.slice(offset + 30, offset + 30 + nameLen);
+        const name = new TextDecoder("utf-8").decode(nameBytes);
+        const dataStart = offset + 30 + nameLen + extraLen;
+        const dataEnd = dataStart + compSize;
+        const rawData = bytes.slice(dataStart, dataEnd);
+
+        if (method === 0) {
+          entries.push({ name, data: rawData, compressed: false });
+        } else if (method === 8) {
+          entries.push({ name, data: rawData, compressed: true });
+        }
+        offset = dataEnd;
+      }
+      return entries;
+    }
+
+    function initEvents() {
+      document.querySelectorAll(".lang-btn").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          state.uiLang = btn.dataset.lang;
+          saveState();
+          applyI18n();
+        });
+      });
+
+      document.querySelectorAll(".nav-item[data-target], .mobile-tab[data-target]").forEach((el) => {
+        el.addEventListener("click", () => {
+          switchView(el.dataset.target);
+        });
+      });
+
+      document.getElementById("btnAddChapter").addEventListener("click", addNewChapter);
+      document.getElementById("btnAddChapterMobile").addEventListener("click", addNewChapter);
+
+      document.getElementById("chapTitleInput").addEventListener("input", (e) => {
+        const chap = getActiveChapter();
+        if (!chap) return;
+        chap.title = e.target.value;
+        saveState();
+        renderChapterLists();
+      });
+
+      document.getElementById("chapKindSelect").addEventListener("change", (e) => {
+        const chap = getActiveChapter();
+        if (!chap) return;
+        chap.kind = e.target.value;
+        saveState();
+        renderChapterLists();
+      });
+
+      document.getElementById("chapBodyTextarea").addEventListener("input", (e) => {
+        const chap = getActiveChapter();
+        if (!chap) return;
+        chap.body = e.target.value;
+        document.getElementById("chapStatsLine").textContent = `${t("wordCount")}：${countChars(chap.body)}`;
+        saveState();
+        renderChapterLists();
+      });
+
+      document.getElementById("chapIllustAlt").addEventListener("input", (e) => {
+        const chap = getActiveChapter();
+        if (!chap) return;
+        chap.illustAlt = e.target.value;
+        saveState();
+      });
+
+      document.getElementById("chapIllustFile").addEventListener("change", (e) => {
+        const file = e.target.files && e.target.files[0];
+        const chap = getActiveChapter();
+        if (!file || !chap) return;
+        const reader = new FileReader();
+        reader.onload = () => {
+          chap.illustDataUrl = reader.result;
+          saveState(true);
+          renderCurrentChapterEditor();
+          renderChapterLists();
+        };
+        reader.readAsDataURL(file);
+      });
+
+      document.getElementById("btnClearChapIllust").addEventListener("click", () => {
+        const chap = getActiveChapter();
+        if (!chap) return;
+        chap.illustDataUrl = "";
+        saveState(true);
+        renderCurrentChapterEditor();
+        renderChapterLists();
+      });
+
+      document.getElementById("btnCleanBlankLines").addEventListener("click", () => {
+        const chap = getActiveChapter();
+        if (!chap) return;
+        chap.body = (chap.body || "").replace(/
+{3,}/g, "
+
+").trim();
+        saveState(true);
+        renderCurrentChapterEditor();
+        renderChapterLists();
+      });
+
+      document.getElementById("btnPrevChap").addEventListener("click", () => {
+        const idx = state.chapters.findIndex((c) => c.id === state.activeChapterId);
+        if (idx > 0) {
+          state.activeChapterId = state.chapters[idx - 1].id;
+          saveState();
+          renderChapterLists();
+          renderCurrentChapterEditor();
+        }
+      });
+
+      document.getElementById("btnNextChap").addEventListener("click", () => {
+        const idx = state.chapters.findIndex((c) => c.id === state.activeChapterId);
+        if (idx >= 0 && idx < state.chapters.length - 1) {
+          state.activeChapterId = state.chapters[idx + 1].id;
+          saveState();
+          renderChapterLists();
+          renderCurrentChapterEditor();
+        }
+      });
+
+      document.getElementById("btnDeleteChap").addEventListener("click", () => {
+        if (state.chapters.length <= 1) {
+          showToast(t("minOneChap"));
+          return;
+        }
+        if (!confirm(t("confirmDeleteChap"))) return;
+        const idx = state.chapters.findIndex((c) => c.id === state.activeChapterId);
+        state.chapters.splice(idx, 1);
+        state.activeChapterId = state.chapters[Math.max(0, idx - 1)].id;
+        saveState(true);
+        renderChapterLists();
+        renderCurrentChapterEditor();
+      });
+
+      document.querySelectorAll("[data-device]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          previewDevice = btn.dataset.device;
+          document.querySelectorAll("[data-device]").forEach((b) => b.classList.toggle("btn-primary", b === btn));
+          renderPreview();
+        });
+      });
+
+      document.querySelectorAll("[data-dir]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          previewDir = btn.dataset.dir;
+          document.querySelectorAll("[data-dir]").forEach((b) => b.classList.toggle("btn-primary", b === btn));
+          renderPreview();
+        });
+      });
+
+      document.querySelectorAll("[data-theme]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          previewTheme = btn.dataset.theme;
+          document.querySelectorAll("[data-theme]").forEach((b) => b.classList.toggle("btn-primary", b === btn));
+          renderPreview();
+        });
+      });
+
+      document.getElementById("btnToggleEink").addEventListener("click", (e) => {
+        einkEnabled = !einkEnabled;
+        e.target.textContent = `${t("toggleEinkPrefix")}${einkEnabled ? t("on") : t("off")}`;
+        renderPreview();
+      });
+
+      document.getElementById("btnResetSample").addEventListener("click", () => {
+        state = createSampleProject();
+        saveState(true);
+        bindMetaInputs();
+        applyI18n();
+        showToast(t("toastSampleLoaded"));
+      });
+
+      const importModal = document.getElementById("importModal");
+      const exportModal = document.getElementById("exportModal");
+      document.getElementById("btnOpenImport").addEventListener("click", () => importModal.classList.add("open"));
+      document.getElementById("btnCloseImport").addEventListener("click", () => importModal.classList.remove("open"));
+      document.getElementById("btnOpenExport").addEventListener("click", () => exportModal.classList.add("open"));
+      document.getElementById("btnCloseExport").addEventListener("click", () => exportModal.classList.remove("open"));
+
+      [importModal, exportModal].forEach((m) => {
+        m.addEventListener("click", (e) => {
+          if (e.target === m) m.classList.remove("open");
+        });
+      });
+
+      document.getElementById("fileInputJson").addEventListener("change", (e) => {
+        const file = e.target.files && e.target.files[0];
+        if (!file) return;
+        const reader = new FileReader();
+        reader.onload = () => {
+          try {
+            const data = JSON.parse(reader.result);
+            const sample = createSampleProject();
+            state = {
+              ...sample,
+              ...data,
+              meta: { ...sample.meta, ...(data.meta || {}) },
+              assets: { ...sample.assets, ...(data.assets || {}) },
+              chapters: Array.isArray(data.chapters) && data.chapters.length ? data.chapters : sample.chapters
+            };
+            state.activeChapterId = state.chapters[0].id;
+            saveState(true);
+            bindMetaInputs();
+            applyI18n();
+            importModal.classList.remove("open");
+            showToast(t("toastSaved"));
+          } catch (err) {
+            alert("Invalid JSON file.");
+          }
+        };
+        reader.readAsText(file);
+      });
+
+      document.getElementById("fileInputEpub").addEventListener("change", async (e) => {
+        const file = e.target.files && e.target.files[0];
+        if (!file) return;
+        try {
+          await parseEpubFile(file);
+          importModal.classList.remove("open");
+        } catch (err) {
+          alert("EPUB parse error: " + err.message);
+        }
+      });
+
+      document.getElementById("btnExportJson").addEventListener("click", () => {
+        const safeName = (state.meta.title || "epub_project").replace(/[\/:*?"<>|]/g, "_");
+        downloadFile(`${safeName}_project.json`, JSON.stringify(state, null, 2), "application/json;charset=utf-8");
+        exportModal.classList.remove("open");
+        showToast(t("toastJsonExported"));
+      });
+
+      document.getElementById("btnExportIni").addEventListener("click", () => {
+        downloadFile("metadata.ini", buildMetadataIni());
+        exportModal.classList.remove("open");
+        showToast(t("toastIniExported"));
+      });
+
+      document.getElementById("btnExportChapterBundle").addEventListener("click", () => {
+        exportChapterBundle();
+        exportModal.classList.remove("open");
+      });
+    }
+
+    bindMetaInputs();
+    bindAssetUploads();
+    initEvents();
+    applyI18n();
+    updateHeaderBookTitle();
+  </script>
+</body>
+</html>

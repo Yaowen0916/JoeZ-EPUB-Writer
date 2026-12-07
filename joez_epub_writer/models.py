@@ -2,11 +2,34 @@ from __future__ import annotations
 from dataclasses import dataclass, field, asdict
 from datetime import datetime
 import json
+import re
 import uuid
 from typing import Dict, List, Optional
 
 
 COPY_DEFAULT = "Copyright © {YEAR} WEN YAO. All rights reserved."
+
+# ── 多圖：內文裡「獨立一行」寫 [[圖N]]，就把第 N 張圖放在那個位置；沒有標記的圖依序放章末 ──
+MARKER_LINE_RE = re.compile(r"^\s*\[\[圖\s*(\d+)\]\]\s*$")
+MARKER_ANY_RE = re.compile(r"^[ \t]*\[\[圖\s*\d+\]\][ \t]*$", re.M)
+IMG_SIZES = ("auto", "sm", "md", "full")
+IMG_SIZE_LABELS = {"auto": "內文寬度", "sm": "小圖（約 50%）", "md": "中圖（約 75%）", "full": "滿版（獨立一頁）"}
+IMG_SIZE_INI = {"auto": "內文寬", "sm": "小", "md": "中", "full": "滿版"}  # .ini 的「版面：」寫法
+
+
+def marker_numbers(body: str) -> List[int]:
+    """內文裡出現的 [[圖N]] 標記號碼（依出現順序，可能重複）。"""
+    out: List[int] = []
+    for line in (body or "").splitlines():
+        m = MARKER_LINE_RE.match(line)
+        if m:
+            out.append(int(m.group(1)))
+    return out
+
+
+def strip_markers(body: str) -> str:
+    """去掉 [[圖N]] 標記行（算字數、比對 Word 內容時用）。"""
+    return MARKER_ANY_RE.sub("", body or "")
 
 DEFAULT_TERMS = """周一=週一
 周二=週二
@@ -102,6 +125,26 @@ class AssetItem:
 
 
 @dataclass
+class ChapterImage:
+    """一張章節插圖。n＝圖號（穩定，內文用 [[圖n]] 指定位置）。"""
+    n: int = 1
+    name: str = ""
+    data: bytes = b""
+    alt: str = ""
+    cap: str = ""
+    size: str = "auto"  # auto | sm | md | full
+
+
+@dataclass
+class PageItem:
+    """繪本的一頁：一張圖＝一頁（文字畫在圖裡）。"""
+    name: str
+    data: bytes
+    alt: str = ""
+    toc: str = ""
+
+
+@dataclass
 class Chapter:
     id: str = field(default_factory=lambda: "c" + uuid.uuid4().hex[:8])
     kind: str = "chapter"  # preface | chapter | side | epilogue
@@ -109,12 +152,14 @@ class Chapter:
     body: str = ""
     num: Optional[int] = None
     stem: str = ""
-    img: Optional[AssetItem] = None
-    alt: str = ""
+    imgs: List[ChapterImage] = field(default_factory=list)
 
     @property
     def char_count(self) -> int:
-        return len("".join(self.body.split()))
+        return len("".join(strip_markers(self.body).split()))
+
+    def next_img_no(self) -> int:
+        return max((im.n for im in self.imgs), default=0) + 1
 
 
 @dataclass
@@ -136,6 +181,13 @@ class BookMeta:
     font_license: str = ""
     subjects: str = ""
     summary: str = ""
+    bg_fit: str = "fill"            # 書名頁／版權頁底圖：fill 拉伸鋪滿｜cover 填滿並裁切
+    picture_book: bool = False      # 繪本模式（固定版式 EPUB）
+    pb_size: str = "auto"           # auto＝依第一頁圖片大小；或 "1200x1600"
+    pb_dir: str = "ltr"             # ltr 左翻｜rtl 右翻
+    pb_fit: str = "contain"         # contain 完整顯示｜cover 填滿裁切
+    pb_bg: str = "#ffffff"          # 留邊底色
+    pb_copy: bool = True            # 最後附版權頁
 
     @property
     def pub_year(self) -> str:
@@ -172,6 +224,7 @@ class ProjectState:
     meta: BookMeta = field(default_factory=BookMeta)
     chapters: List[Chapter] = field(default_factory=lambda: [Chapter(title="第1章")])
     assets: Dict[str, AssetItem] = field(default_factory=dict)
+    pages: List[PageItem] = field(default_factory=list)
     opts: BuildOptions = field(default_factory=BuildOptions)
     fix: FixOptions = field(default_factory=FixOptions)
     terms: str = DEFAULT_TERMS

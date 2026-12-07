@@ -3,8 +3,10 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import datetime
 import atexit
+import base64
 import functools
 import http.server
+import io
 import json
 import os
 from pathlib import Path
@@ -28,6 +30,7 @@ try:  # 套件模式：python run_writer.py
     from . import exporters as eng_export
     from . import font_subset
     from . import import_rules
+    from . import importers as eng_import
     from . import layout
     from . import models as eng_models
     from . import server as html_server
@@ -39,6 +42,7 @@ except ImportError:  # 平面資料夾模式：python gui.py
     import exporters as eng_export  # type: ignore
     import font_subset  # type: ignore
     import import_rules  # type: ignore
+    import importers as eng_import  # type: ignore
     import layout  # type: ignore
     import models as eng_models  # type: ignore
     import server as html_server  # type: ignore
@@ -253,6 +257,49 @@ ASSETS: List[Tuple[str, str]] = [
 
 NO_FONT = "（不使用）"
 
+# 書籍類型、繪本設定、多圖版面的顯示文字（內部存英文代碼）
+BOOK_TYPE_NOVEL = "文字小說（流動版式，可調字級）"
+BOOK_TYPE_PB = "繪本（固定版式，一張圖＝一頁）"
+PB_DIR_LABELS = {"ltr": "左翻（由左向右，一般橫排書）", "rtl": "右翻（由右向左，直排書）"}
+PB_FIT_LABELS = {"contain": "完整顯示（比例不同時留邊）", "cover": "填滿頁面（比例不同時裁切）"}
+BG_FIT_LABELS = {"fill": "拉伸鋪滿（比例不同會變形）", "cover": "填滿並裁切（不變形，邊緣可能被切掉）"}
+IMG_SIZE_LABELS = dict(eng_models.IMG_SIZE_LABELS)
+
+
+def _code_of(labels: Dict[str, str], shown: str, default: str) -> str:
+    for k, v in labels.items():
+        if v == shown:
+            return k
+    return default
+
+
+def _mode_tag(filename: str) -> str:
+    return "繪本" if filename.endswith("繪本.epub") else ("直版" if filename.endswith("直版.epub") else "橫版")
+
+
+def _natural_key(path: str) -> list:
+    return [int(t) if t.isdigit() else t.lower() for t in re.split(r"(\d+)", os.path.basename(path))]
+
+
+def make_thumb(data: bytes, maxw: int = 240, maxh: int = 300):
+    """縮圖：有 Pillow 就用（jpg / png 都行）；沒有就只支援 PNG（tk 內建）；都不行回傳 None。"""
+    try:
+        from PIL import Image, ImageTk  # type: ignore
+
+        im = Image.open(io.BytesIO(data))
+        im.thumbnail((maxw, maxh))
+        return ImageTk.PhotoImage(im)
+    except Exception:
+        pass
+    try:
+        if data[:8] == b"\x89PNG\r\n\x1a\n":
+            ph = tk.PhotoImage(data=base64.b64encode(data))
+            f = max(1, -(-ph.width() // maxw), -(-ph.height() // maxh))
+            return ph.subsample(f) if f > 1 else ph
+    except Exception:
+        pass
+    return None
+
 FIXOPTS: List[Tuple[str, str]] = [
     ("terms", "用語轉換"),
     ("simile", "「猶如」隨機替換"),
@@ -381,17 +428,20 @@ class ChapterItem:
     title: str
     kind: str = "chapter"
     body: str = ""
-    alt: str = ""
-    img: Optional[AssetItem] = None
+    imgs: List["eng_models.ChapterImage"] = field(default_factory=list)
 
     @property
     def char_count(self) -> int:
-        return len(re.sub(r"\s+", "", self.body or ""))
+        return len(re.sub(r"\s+", "", eng_models.strip_markers(self.body or "")))
+
+    def next_img_no(self) -> int:
+        return max((im.n for im in self.imgs), default=0) + 1
 
 
 # 「書目」欄位：匯入 .zip（整本代入）時會先歸零再放入 zip 內的版本；排版選項、整理規則等個人設定不動
 META_FIELDS = ("title", "author", "publisher", "pub_date", "version", "price", "isbn", "language", "series", "series_pos",
-               "address", "contact", "copyright_decl", "font_name", "font_license", "subjects", "summary")
+               "address", "contact", "copyright_decl", "font_name", "font_license", "subjects", "summary",
+               "bg_fit", "picture_book", "pb_size", "pb_dir", "pb_fit", "pb_bg", "pb_copy")
 
 
 @dataclass
@@ -413,6 +463,13 @@ class BookProject:
     font_license: str = ""
     subjects: str = ""
     summary: str = ""
+    bg_fit: str = "fill"          # 書名頁／版權頁底圖：fill 拉伸鋪滿｜cover 填滿並裁切
+    picture_book: bool = False    # 繪本模式（固定版式 EPUB）
+    pb_size: str = "auto"
+    pb_dir: str = "ltr"
+    pb_fit: str = "contain"
+    pb_bg: str = "#ffffff"
+    pb_copy: bool = True
 
     theme: str = "original"
     layout_mode: str = "橫排"
@@ -428,6 +485,7 @@ class BookProject:
     terms_text: str = TERMS_DEFAULT
 
     chapters: List[ChapterItem] = field(default_factory=list)
+    pages: List["eng_models.PageItem"] = field(default_factory=list)  # 繪本頁面
     current_idx: int = 0
 
     def ensure_chapters(self) -> None:
@@ -444,6 +502,8 @@ def project_to_state(p: BookProject) -> "eng_models.ProjectState":
         series=p.series, series_pos=p.series_pos, address=p.address, contact=p.contact,
         copyright=p.copyright_decl or COPY_DEFAULT, font_name=p.font_name,
         font_license=p.font_license, subjects=p.subjects, summary=p.summary,
+        bg_fit=p.bg_fit, picture_book=p.picture_book, pb_size=p.pb_size, pb_dir=p.pb_dir,
+        pb_fit=p.pb_fit, pb_bg=p.pb_bg, pb_copy=p.pb_copy,
     )
     chapters = []
     n = 0
@@ -452,15 +512,16 @@ def project_to_state(p: BookProject) -> "eng_models.ProjectState":
             n += 1
         chapters.append(
             em.Chapter(
-                kind=c.kind, title=c.title, body=c.body, alt=c.alt,
+                kind=c.kind, title=c.title, body=c.body,
                 num=n if c.kind == "chapter" else None,
-                img=em.AssetItem(c.img.name, c.img.data) if c.img else None,
+                imgs=[em.ChapterImage(n=im.n, name=im.name, data=im.data, alt=im.alt, cap=im.cap, size=im.size) for im in c.imgs],
             )
         )
     return em.ProjectState(
         meta=meta,
         chapters=chapters or [em.Chapter(title="第1章")],
         assets={k: em.AssetItem(v.name, v.data) for k, v in p.assets.items()},
+        pages=[em.PageItem(pg.name, pg.data, pg.alt, pg.toc) for pg in p.pages],
         opts=em.BuildOptions(toc=p.toc_pos, latin=p.latin_mode, tcy=p.tcy_digits),
         terms=p.terms_text,
     )
@@ -471,7 +532,7 @@ class JoezEpubWriterGUI:
         self.root = root
         self.project = project or BookProject()
         self.project.ensure_chapters()
-        self._undo_snapshot: Optional[Tuple[List[Tuple[str, str, str, str, Optional[AssetItem]]], str]] = None
+        self._undo_snapshot: Optional[Tuple[list, str]] = None
 
         self.root.title("JoeZ EPUB Writer — 離線電子書編輯器")
         self.root.geometry("1280x840")
@@ -490,6 +551,9 @@ class JoezEpubWriterGUI:
         self.themed_frames: List[tk.Frame] = []
         self.themed_labels: List[tk.Label] = []
         self.themed_entries: List[tk.Entry] = []
+        self.themed_lists: List[tk.Listbox] = []
+        self.themed_texts: List[tk.Text] = []
+        self._thumb_refs: Dict[str, object] = {}
         self.out_accent_btns: List[tk.Button] = []
         self.out_plain_btns: List[tk.Button] = []
         self.out_checks: List[tk.Checkbutton] = []
@@ -640,6 +704,7 @@ class JoezEpubWriterGUI:
 
         self.tab_meta = self._reg_frame(tk.Frame(self.notebook, padx=10, pady=10))
         self.tab_chap = self._reg_frame(tk.Frame(self.notebook, padx=10, pady=10))
+        self.tab_pages = self._reg_frame(tk.Frame(self.notebook, padx=10, pady=10))
         self.tab_fix = self._reg_frame(tk.Frame(self.notebook, padx=10, pady=10))
         self.tab_out = self._reg_frame(tk.Frame(self.notebook, padx=10, pady=10))
         self.tab_about = self._reg_frame(tk.Frame(self.notebook, padx=28, pady=22))
@@ -652,6 +717,7 @@ class JoezEpubWriterGUI:
 
         self._build_meta_tab()
         self._build_chap_tab()
+        self._build_pages_tab()
         self._build_fix_tab()
         self._build_out_tab()
         self._build_about_tab()
@@ -667,6 +733,17 @@ class JoezEpubWriterGUI:
             lbl.pack(anchor="w", pady=pady)
             return lbl
 
+        line(about.IMAGE_GUIDE_TITLE, f_title, (0, 4))
+        tbl = self._reg_frame(tk.Frame(self.tab_about))
+        tbl.pack(anchor="w", fill=tk.X)
+        heads = ("圖片", "建議尺寸（寬×高 px）", "格式與檔案", "備註")
+        widths = (14, 24, 26, 60)
+        for ci, (h, w) in enumerate(zip(heads, widths)):
+            self._reg_label(tk.Label(tbl, text=h, font=("Microsoft JhengHei UI", 9, "bold"), width=w, anchor="w", justify="left")).grid(row=0, column=ci, sticky="nw", padx=2, pady=(0, 3))
+        for ri, row_data in enumerate(about.IMAGE_GUIDE, 1):
+            for ci, (cell, w) in enumerate(zip(row_data, widths)):
+                self._reg_label(tk.Label(tbl, text=cell, font=("Microsoft JhengHei UI", 9, "bold" if ci == 0 else "normal"), width=w, anchor="nw", justify="left", wraplength=w * 9)).grid(row=ri, column=ci, sticky="nw", padx=2, pady=3)
+        line(about.IMAGE_GUIDE_NOTE, ("Microsoft JhengHei UI", 9), (6, 18))
         line(f"作者 {about.NAME}", f_title, (0, 4))
         line(about.ROLE, ("Microsoft JhengHei UI", 10, "bold"))
         for t in about.STORY:
@@ -705,6 +782,44 @@ class JoezEpubWriterGUI:
         scroll_canvas.configure(yscrollcommand=scrollbar.set)
         scroll_canvas.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
         scrollbar.pack(side=tk.RIGHT, fill=tk.Y)
+
+        # 書籍類型：文字小說（流動版式）／繪本（固定版式）
+        type_box = self._reg_frame(tk.Frame(self.meta_inner, padx=10, pady=8, highlightthickness=1))
+        type_box.pack(fill=tk.X, pady=(0, 10))
+        self._reg_label(tk.Label(type_box, text="書籍類型", font=("Microsoft JhengHei UI", 10, "bold"))).pack(anchor="w", pady=(0, 4))
+        trow = self._reg_frame(tk.Frame(type_box))
+        trow.pack(anchor="w")
+        self._reg_label(tk.Label(trow, text="類型：", font=("Microsoft JhengHei UI", 9, "bold"))).pack(side=tk.LEFT)
+        self.var_book_type = tk.StringVar(value=BOOK_TYPE_NOVEL)
+        self.cmb_book_type = ttk.Combobox(trow, textvariable=self.var_book_type, state="readonly", width=40, values=[BOOK_TYPE_NOVEL, BOOK_TYPE_PB])
+        self.cmb_book_type.pack(side=tk.LEFT, padx=(4, 0))
+        self.cmb_book_type.bind("<<ComboboxSelected>>", self._on_book_type_change)
+        self.pb_opts = self._reg_frame(tk.Frame(type_box))
+        pg = self.pb_opts
+        self._reg_label(tk.Label(pg, text="頁面尺寸（像素；auto＝依第一頁圖片大小）：", font=("Microsoft JhengHei UI", 9, "bold"))).grid(row=0, column=0, sticky="w", pady=3)
+        self.ent_pb_size = self._reg_entry(tk.Entry(pg, width=16, font=("Microsoft JhengHei UI", 9), relief=tk.FLAT, highlightthickness=1))
+        self.ent_pb_size.grid(row=0, column=1, sticky="w", padx=6, ipady=2)
+        self._reg_label(tk.Label(pg, text="翻頁方向：", font=("Microsoft JhengHei UI", 9, "bold"))).grid(row=1, column=0, sticky="w", pady=3)
+        self.var_pb_dir = tk.StringVar(value=PB_DIR_LABELS["ltr"])
+        ttk.Combobox(pg, textvariable=self.var_pb_dir, state="readonly", width=34, values=list(PB_DIR_LABELS.values())).grid(row=1, column=1, sticky="w", padx=6)
+        self._reg_label(tk.Label(pg, text="圖片填滿方式：", font=("Microsoft JhengHei UI", 9, "bold"))).grid(row=2, column=0, sticky="w", pady=3)
+        self.var_pb_fit = tk.StringVar(value=PB_FIT_LABELS["contain"])
+        ttk.Combobox(pg, textvariable=self.var_pb_fit, state="readonly", width=34, values=list(PB_FIT_LABELS.values())).grid(row=2, column=1, sticky="w", padx=6)
+        self._reg_label(tk.Label(pg, text="留邊底色：", font=("Microsoft JhengHei UI", 9, "bold"))).grid(row=3, column=0, sticky="w", pady=3)
+        bgrow = self._reg_frame(tk.Frame(pg))
+        bgrow.grid(row=3, column=1, sticky="w", padx=6)
+        self.ent_pb_bg = self._reg_entry(tk.Entry(bgrow, width=10, font=("Microsoft JhengHei UI", 9), relief=tk.FLAT, highlightthickness=1))
+        self.ent_pb_bg.pack(side=tk.LEFT, ipady=2)
+        tk.Button(bgrow, text="選色…", font=("Microsoft JhengHei UI", 8), relief=tk.FLAT, padx=8, pady=2, command=self._pick_pb_bg).pack(side=tk.LEFT, padx=(6, 0))
+        self.var_pb_copy = tk.BooleanVar(value=True)
+        chk_pc = tk.Checkbutton(pg, text="最後附一頁版權頁", variable=self.var_pb_copy, font=("Microsoft JhengHei UI", 9))
+        chk_pc.grid(row=4, column=0, columnspan=2, sticky="w", pady=3)
+        self.out_checks.append(chk_pc)
+        self._reg_label(tk.Label(
+            pg, justify="left", font=("Microsoft JhengHei UI", 8), wraplength=760,
+            text="繪本模式：文字請畫在圖裡；頁面圖片到「繪本頁面」分頁加入，封面圖放在下方「圖片資源」。輸出是固定版式 EPUB（pre-paginated），"
+                 "每頁一張圖。繪本模式不使用內嵌字型，也不使用章節、文字整理與 Word 匯出；備份用的原稿 .zip 只含繪本，不含工具裡原有的小說章節。",
+        )).grid(row=5, column=0, columnspan=2, sticky="w", pady=(4, 0))
 
         # Import box
         imp_box = self._reg_frame(tk.Frame(self.meta_inner, padx=10, pady=8, highlightthickness=1))
@@ -817,6 +932,12 @@ class JoezEpubWriterGUI:
                 command=lambda k=akey: self.remove_asset(k),
             ).pack(side=tk.LEFT)
 
+        bgrow2 = self._reg_frame(tk.Frame(asset_box))
+        bgrow2.pack(fill=tk.X, pady=(6, 0))
+        self._reg_label(tk.Label(bgrow2, text="底圖填滿方式（書名頁、版權頁）：", font=("Microsoft JhengHei UI", 9, "bold"))).pack(side=tk.LEFT)
+        self.var_bg_fit = tk.StringVar(value=BG_FIT_LABELS["fill"])
+        ttk.Combobox(bgrow2, textvariable=self.var_bg_fit, state="readonly", width=38, values=list(BG_FIT_LABELS.values())).pack(side=tk.LEFT, padx=(4, 0))
+
         # Layout options
         opt_box = self._reg_frame(tk.Frame(self.meta_inner, padx=10, pady=8, highlightthickness=1))
         opt_box.pack(fill=tk.X)
@@ -885,18 +1006,436 @@ class JoezEpubWriterGUI:
         self.txt_body.pack(fill=tk.BOTH, expand=True, pady=(0, 8))
         self.txt_body.bind("<<Modified>>", self._on_body_modified)
 
-        ill_box = self._reg_frame(tk.Frame(self.tab_chap, padx=10, pady=6, highlightthickness=1))
-        ill_box.pack(fill=tk.X)
-        self._reg_label(tk.Label(ill_box, text="本章插圖：", font=("Microsoft JhengHei UI", 9, "bold"))).pack(side=tk.LEFT)
-        self.lbl_ch_img = self._reg_label(tk.Label(ill_box, text="尚未選擇圖片", font=("Microsoft JhengHei UI", 9)))
-        self.lbl_ch_img.pack(side=tk.LEFT, padx=(4, 8))
-        tk.Button(ill_box, text="選圖", font=("Microsoft JhengHei UI", 8, "bold"), relief=tk.FLAT, padx=8, pady=2, command=self.pick_chapter_image).pack(side=tk.LEFT, padx=(0, 4))
-        tk.Button(ill_box, text="移除", font=("Microsoft JhengHei UI", 8), relief=tk.FLAT, padx=8, pady=2, command=self.remove_chapter_image).pack(side=tk.LEFT, padx=(0, 10))
+        self._build_chap_images()
 
-        self._reg_label(tk.Label(ill_box, text="替代文字（留白＝裝飾圖）：", font=("Microsoft JhengHei UI", 9, "bold"))).pack(side=tk.LEFT)
-        self.entry_ch_alt = self._reg_entry(tk.Entry(ill_box, font=("Microsoft JhengHei UI", 9), relief=tk.FLAT, highlightthickness=1))
-        self.entry_ch_alt.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(4, 0), ipady=2)
-        self.entry_ch_alt.bind("<KeyRelease>", self._on_chapter_field_change)
+    # ------------------------------------------------------------------
+    # 書籍類型（文字小說／繪本）
+    # ------------------------------------------------------------------
+    def _apply_mode(self) -> None:
+        """依 project.picture_book 切換分頁、左側章節清單與匯出按鈕。"""
+        pb = bool(self.project.picture_book)
+        cur = self.notebook.select()
+        for t in list(self.notebook.tabs()):
+            self.notebook.forget(t)
+        tabs = [(self.tab_meta, "  書籍資訊與匯入  ")]
+        tabs += [(self.tab_pages, "  繪本頁面  ")] if pb else [(self.tab_chap, "  章節編輯  "), (self.tab_fix, "  文字整理  ")]
+        tabs += [(self.tab_out, "  檢查與匯出  "), (self.tab_about, "  關於  ")]
+        for frame, text in tabs:
+            self.notebook.add(frame, text=text)
+        try:
+            self.notebook.select(cur)
+        except tk.TclError:
+            self.notebook.select(self.tab_meta)
+        shown = str(self.left_card) in [str(x) for x in self.body_paned.panes()]
+        if pb and shown:
+            self.body_paned.forget(self.left_card)
+        elif not pb and not shown:
+            self.body_paned.add(self.left_card, before=self.right_card, minsize=230)
+        if pb:
+            self.pb_opts.pack(fill=tk.X, pady=(8, 0))
+            self.btn_epub_hor.configure(text="匯出 EPUB 繪本（固定版式）", command=lambda: self.export_epub("pb"))
+            for b in (self.btn_epub_ver, self.btn_epub_both, self.btn_chars, self.btn_docx):
+                b.pack_forget()
+        else:
+            if self.pb_opts.winfo_manager():
+                self.pb_opts.pack_forget()
+            self.btn_epub_hor.configure(text="匯出 EPUB 橫版", command=lambda: self.export_epub("hor"))
+            if not self.btn_epub_ver.winfo_manager():
+                self.btn_epub_ver.pack(side=tk.LEFT, padx=(0, 8), after=self.btn_epub_hor)
+            if not self.btn_epub_both.winfo_manager():
+                self.btn_epub_both.pack(side=tk.LEFT, padx=(0, 8), after=self.btn_epub_ver)
+            for b in (self.btn_chars, self.btn_docx):
+                if not b.winfo_manager():
+                    b.pack(side=tk.LEFT, padx=(0, 8))
+
+    def _adopt_picture_book(self, tmp: "eng_models.ProjectState") -> None:
+        """把從繪本 EPUB 還原出的書目、封面與繪本設定放進目前專案。"""
+        p, tm = self.project, tmp.meta
+        for k in ("title", "author", "publisher", "pub_date", "language", "summary", "pb_size", "pb_dir", "pb_copy"):
+            setattr(p, k, getattr(tm, k))
+        p.picture_book = True
+        if "cover" in tmp.assets:
+            c = tmp.assets["cover"]
+            p.assets["cover"] = AssetItem(name=c.name, data=c.data)
+
+    def _on_book_type_change(self, _event: object = None) -> None:
+        self._save_editor_to_chapter()
+        self.project.picture_book = self.var_book_type.get() == BOOK_TYPE_PB
+        self._apply_mode()
+        self._refresh_all()
+        if self.project.picture_book and any(c.char_count > 0 for c in self.project.chapters):
+            self.lbl_saved_status.configure(text="已切換成繪本模式：小說章節仍保留在工具裡，但不會出現在繪本 EPUB 與繪本備份 zip")
+        else:
+            self.lbl_saved_status.configure(text="已切換書籍類型")
+
+    def _pick_pb_bg(self) -> None:
+        from tkinter import colorchooser
+
+        res = colorchooser.askcolor(color=self.ent_pb_bg.get().strip() or "#ffffff", title="選擇留邊底色")
+        if res and res[1]:
+            self.ent_pb_bg.delete(0, tk.END)
+            self.ent_pb_bg.insert(0, res[1])
+
+    def _set_thumb(self, label: tk.Label, data: Optional[bytes], key: str) -> None:
+        ph = make_thumb(data) if data else None
+        if ph is None:
+            label.configure(image="", text="（無預覽）" if data else "")
+            self._thumb_refs.pop(key, None)
+        else:
+            label.configure(image=ph, text="")
+            self._thumb_refs[key] = ph  # 保留參照，避免被回收而不顯示
+
+    # ------------------------------------------------------------------
+    # 章節多圖：內文獨立一行寫 [[圖N]] 就把第 N 張圖放在那裡；沒標記的圖依序放章末
+    # ------------------------------------------------------------------
+    def _build_chap_images(self) -> None:
+        f9b = ("Microsoft JhengHei UI", 9, "bold")
+        f8 = ("Microsoft JhengHei UI", 8)
+        box = self._reg_frame(tk.Frame(self.tab_chap, padx=10, pady=6, highlightthickness=1))
+        box.pack(fill=tk.X)
+        top = self._reg_frame(tk.Frame(box))
+        top.pack(fill=tk.X)
+        self._reg_label(tk.Label(top, text="本章插圖（可放多張）：", font=f9b)).pack(side=tk.LEFT)
+        for text, cmd in (
+            ("＋ 加入圖片…", self.add_chapter_images), ("換圖…", self.swap_chapter_image), ("移除", self.remove_chapter_image),
+            ("▲", lambda: self.move_chapter_image(-1)), ("▼", lambda: self.move_chapter_image(1)),
+            ("插入到游標處", self.place_image_marker), ("自動平均放進內文", self.auto_place_images),
+        ):
+            tk.Button(top, text=text, font=f8, relief=tk.FLAT, padx=8, pady=2, command=cmd).pack(side=tk.LEFT, padx=(6, 0))
+        mid = self._reg_frame(tk.Frame(box))
+        mid.pack(fill=tk.X, pady=(6, 0))
+        self.lst_imgs = tk.Listbox(mid, height=5, width=44, font=("Microsoft JhengHei UI", 9), activestyle="none", relief=tk.FLAT, highlightthickness=1, exportselection=False)
+        self.lst_imgs.pack(side=tk.LEFT, fill=tk.Y)
+        self.themed_lists.append(self.lst_imgs)
+        self.lst_imgs.bind("<<ListboxSelect>>", lambda _e: self._show_img_detail())
+        det = self._reg_frame(tk.Frame(mid))
+        det.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(10, 0))
+        self._reg_label(tk.Label(det, text="版面：", font=f9b)).grid(row=0, column=0, sticky="w", pady=2)
+        self.cmb_img_size = ttk.Combobox(det, state="readonly", width=24, values=list(IMG_SIZE_LABELS.values()))
+        self.cmb_img_size.grid(row=0, column=1, sticky="w", pady=2)
+        self.cmb_img_size.bind("<<ComboboxSelected>>", self._on_img_field_change)
+        self._reg_label(tk.Label(det, text="替代文字（留白＝裝飾圖）：", font=f9b)).grid(row=1, column=0, sticky="w", pady=2)
+        self.entry_img_alt = self._reg_entry(tk.Entry(det, font=("Microsoft JhengHei UI", 9), relief=tk.FLAT, highlightthickness=1))
+        self.entry_img_alt.grid(row=1, column=1, sticky="ew", pady=2, ipady=2)
+        self.entry_img_alt.bind("<KeyRelease>", self._on_img_field_change)
+        self._reg_label(tk.Label(det, text="圖說（顯示在圖旁，可留白）：", font=f9b)).grid(row=2, column=0, sticky="w", pady=2)
+        self.entry_img_cap = self._reg_entry(tk.Entry(det, font=("Microsoft JhengHei UI", 9), relief=tk.FLAT, highlightthickness=1))
+        self.entry_img_cap.grid(row=2, column=1, sticky="ew", pady=2, ipady=2)
+        self.entry_img_cap.bind("<KeyRelease>", self._on_img_field_change)
+        det.columnconfigure(1, weight=1)
+        self.lbl_img_thumb = self._reg_label(tk.Label(mid, text="", font=f8, width=16))
+        self.lbl_img_thumb.pack(side=tk.RIGHT, padx=(10, 0))
+        self._reg_label(tk.Label(
+            box, font=f8, justify="left", anchor="w",
+            text="在內文「獨立一行」寫 [[圖1]]，那張圖就會出現在該位置；沒有標記的圖會依序放在章末。按「插入到游標處」會自動寫好標記。",
+        )).pack(anchor="w", pady=(4, 0))
+
+    def _cur_ch(self) -> ChapterItem:
+        return self.project.chapters[self.project.current_idx]
+
+    def _selected_img(self):
+        sel = self.lst_imgs.curselection()
+        ch = self._cur_ch()
+        if sel and 0 <= int(sel[0]) < len(ch.imgs):
+            return ch.imgs[int(sel[0])]
+        return None
+
+    def _img_where(self, ch: ChapterItem, n: int) -> str:
+        hits = eng_models.marker_numbers(ch.body).count(n)
+        if not hits:
+            return "未指定位置→章末"
+        paras = 0
+        at = 0
+        for ln in (ch.body or "").splitlines():
+            m = eng_models.MARKER_LINE_RE.match(ln)
+            if m:
+                if int(m.group(1)) == n:
+                    at = paras
+                    break
+            elif ln.strip():
+                paras += 1
+        where = "放在章首" if at < 1 else "放在第 " + str(at) + " 段後"
+        return where + ("（標記重複，只有第一個有效）" if hits > 1 else "")
+
+    def _refresh_img_list(self, select_n: Optional[int] = None) -> None:
+        if not self.project.chapters:
+            return
+        ch = self._cur_ch()
+        cur_im = self._selected_img()
+        keep = select_n if select_n is not None else (cur_im.n if cur_im is not None else None)
+        self.lst_imgs.delete(0, tk.END)
+        for im in ch.imgs:
+            self.lst_imgs.insert(tk.END, f"圖{im.n}　{im.name}　{self._img_where(ch, im.n)}")
+        idx = next((i for i, im in enumerate(ch.imgs) if im.n == keep), 0 if ch.imgs else -1)
+        if idx >= 0:
+            self.lst_imgs.selection_set(idx)
+        self._show_img_detail()
+
+    def _show_img_detail(self) -> None:
+        im = self._selected_img()
+        self.cmb_img_size.set(IMG_SIZE_LABELS.get(im.size, IMG_SIZE_LABELS["auto"]) if im else "")
+        self.entry_img_alt.delete(0, tk.END)
+        self.entry_img_cap.delete(0, tk.END)
+        if im:
+            self.entry_img_alt.insert(0, im.alt or "")
+            self.entry_img_cap.insert(0, im.cap or "")
+        self._set_thumb(self.lbl_img_thumb, im.data if im else None, "chimg")
+
+    def _on_img_field_change(self, _event: object = None) -> None:
+        im = self._selected_img()
+        if im is None:
+            return
+        im.size = _code_of(IMG_SIZE_LABELS, self.cmb_img_size.get(), "auto")
+        im.alt = self.entry_img_alt.get().strip()
+        im.cap = self.entry_img_cap.get().strip()
+
+    def _set_body(self, text: str, cursor_line: int) -> None:
+        self.txt_body.delete("1.0", tk.END)
+        self.txt_body.insert("1.0", text)
+        self.txt_body.mark_set(tk.INSERT, f"{cursor_line}.end")
+        self.txt_body.see(tk.INSERT)
+        self._on_chapter_field_change()
+
+    def add_chapter_images(self) -> None:
+        paths = filedialog.askopenfilenames(title="選擇本章插圖（可多選）", filetypes=[("圖片檔案", "*.png *.jpg *.jpeg"), ("所有檔案", "*.*")])
+        if paths:
+            self._add_chapter_images_from(list(paths))
+
+    def _add_chapter_images_from(self, paths: List[str]) -> int:
+        ch = self._cur_ch()
+        n = ch.next_img_no() - 1
+        added = 0
+        for pth in sorted(paths, key=_natural_key):
+            if not pth.lower().endswith((".png", ".jpg", ".jpeg")):
+                continue
+            with open(pth, "rb") as fh:
+                data = fh.read()
+            n += 1
+            added += 1
+            ch.imgs.append(eng_models.ChapterImage(n=n, name=os.path.basename(pth), data=data))
+        if added:
+            self._refresh_img_list(select_n=n)
+            self._refresh_listbox(keep_selection=True)
+            self.lbl_saved_status.configure(text=f"已加入 {added} 張圖片" + ("，可用「自動平均放進內文」或「插入到游標處」安排位置" if added > 1 else ""))
+        return added
+
+    def swap_chapter_image(self) -> None:
+        im = self._selected_img()
+        if im is None:
+            return
+        pth = filedialog.askopenfilename(title="換成新圖片", filetypes=[("圖片檔案", "*.png *.jpg *.jpeg"), ("所有檔案", "*.*")])
+        if not pth:
+            return
+        with open(pth, "rb") as fh:
+            im.data = fh.read()
+        im.name = os.path.basename(pth)
+        self._refresh_img_list(select_n=im.n)
+
+    def remove_chapter_image(self) -> None:
+        im = self._selected_img()
+        if im is None:
+            return
+        if not messagebox.askyesno("移除插圖", f"移除圖{im.n}？內文裡的 [[圖{im.n}]] 標記也會一併移除。"):
+            return
+        ch = self._cur_ch()
+        ch.imgs = [x for x in ch.imgs if x.n != im.n]
+        keep: List[str] = []
+        for ln in self.txt_body.get("1.0", "end-1c").split("\n"):
+            m = eng_models.MARKER_LINE_RE.match(ln)
+            if not (m and int(m.group(1)) == im.n):
+                keep.append(ln)
+        self._set_body("\n".join(keep), 1)
+        self._refresh_img_list()
+
+    def move_chapter_image(self, delta: int) -> None:
+        im = self._selected_img()
+        if im is None:
+            return
+        ch = self._cur_ch()
+        i = ch.imgs.index(im)
+        j = i + delta
+        if 0 <= j < len(ch.imgs):
+            ch.imgs[i], ch.imgs[j] = ch.imgs[j], ch.imgs[i]
+            self._refresh_img_list(select_n=im.n)
+
+    def place_image_marker(self) -> None:
+        """把選取的圖放到游標處：在游標所在行的前或後插入獨立一行的 [[圖N]]（已有標記則移動）。"""
+        im = self._selected_img()
+        if im is None:
+            return
+        lines = self.txt_body.get("1.0", "end-1c").split("\n")
+        line_no, col = (int(x) for x in self.txt_body.index(tk.INSERT).split("."))
+        ins = line_no - 1 if col == 0 else line_no
+        keep: List[str] = []
+        for k, ln in enumerate(lines):
+            m = eng_models.MARKER_LINE_RE.match(ln)
+            if m and int(m.group(1)) == im.n:
+                if k < ins:
+                    ins -= 1
+            else:
+                keep.append(ln)
+        keep.insert(ins, f"[[圖{im.n}]]")
+        self._set_body("\n".join(keep), ins + 1)
+        self._refresh_img_list(select_n=im.n)
+        self.lbl_saved_status.configure(text=f"已在內文第 {ins + 1} 行放入 [[圖{im.n}]]")
+
+    def auto_place_images(self) -> None:
+        """把還沒指定位置的圖平均放進內文段落之間（之後可再用「插入到游標處」微調）。"""
+        ch = self._cur_ch()
+        have = set(eng_models.marker_numbers(self.txt_body.get("1.0", "end-1c")))
+        todo = [im for im in ch.imgs if im.n not in have]
+        if not todo:
+            self.lbl_saved_status.configure(text="每張圖都已經指定位置了" if ch.imgs else "這章還沒有圖片")
+            return
+        lines = self.txt_body.get("1.0", "end-1c").split("\n")
+        paras = [i for i, ln in enumerate(lines) if ln.strip() and not eng_models.MARKER_LINE_RE.match(ln)]
+        if not paras:
+            self.lbl_saved_status.configure(text="這章沒有內文，圖片會放在章末")
+            return
+        k = len(todo)
+        plan = []
+        for j, im in enumerate(todo):
+            t = ((j + 1) * len(paras)) // (k + 1)
+            plan.append((0 if t < 1 else paras[t - 1] + 1, j, im))
+        for at, _j, im in sorted(plan, key=lambda x: (-x[0], -x[1])):
+            lines.insert(at, f"[[圖{im.n}]]")
+        self._set_body("\n".join(lines), 1)
+        self._refresh_img_list()
+        self.lbl_saved_status.configure(text=f"已把 {k} 張圖平均放進內文，可再用「插入到游標處」微調")
+
+    # ------------------------------------------------------------------
+    # 繪本頁面：一張圖＝一頁（文字畫在圖裡）
+    # ------------------------------------------------------------------
+    def _build_pages_tab(self) -> None:
+        f9b = ("Microsoft JhengHei UI", 9, "bold")
+        f8 = ("Microsoft JhengHei UI", 8)
+        top = self._reg_frame(tk.Frame(self.tab_pages))
+        top.pack(fill=tk.X, pady=(0, 6))
+        self._reg_label(tk.Label(top, text="繪本頁面（一張圖＝一頁；文字請畫在圖裡）", font=("Microsoft JhengHei UI", 10, "bold"))).pack(side=tk.LEFT)
+        self.lbl_pg_count = self._reg_label(tk.Label(top, text="", font=f8))
+        self.lbl_pg_count.pack(side=tk.RIGHT)
+        btns = self._reg_frame(tk.Frame(self.tab_pages))
+        btns.pack(fill=tk.X, pady=(0, 6))
+        for text, cmd in (
+            ("＋ 加入頁面圖片…（可多選）", self.add_pages), ("換圖…", self.swap_page), ("移除", self.remove_page),
+            ("▲ 上移", lambda: self.move_page(-1)), ("▼ 下移", lambda: self.move_page(1)),
+        ):
+            tk.Button(btns, text=text, font=f8, relief=tk.FLAT, padx=8, pady=3, command=cmd).pack(side=tk.LEFT, padx=(0, 6))
+        body = self._reg_frame(tk.Frame(self.tab_pages))
+        body.pack(fill=tk.BOTH, expand=True)
+        self.lst_pages = tk.Listbox(body, width=40, font=("Microsoft JhengHei UI", 9), activestyle="none", relief=tk.FLAT, highlightthickness=1, exportselection=False)
+        self.lst_pages.pack(side=tk.LEFT, fill=tk.Y)
+        self.themed_lists.append(self.lst_pages)
+        self.lst_pages.bind("<<ListboxSelect>>", lambda _e: self._show_page_detail())
+        right = self._reg_frame(tk.Frame(body))
+        right.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=(12, 0))
+        self.lbl_pg_thumb = self._reg_label(tk.Label(right, text="", font=f8))
+        self.lbl_pg_thumb.pack(anchor="w")
+        self._reg_label(tk.Label(right, text="替代文字（把這頁圖裡的文字打在這裡，視障讀者才讀得到）：", font=f9b)).pack(anchor="w", pady=(8, 2))
+        self.txt_pg_alt = tk.Text(right, height=5, font=("Microsoft JhengHei UI", 10), wrap=tk.WORD, relief=tk.FLAT, highlightthickness=1, padx=8, pady=6)
+        self.txt_pg_alt.pack(fill=tk.X)
+        self.themed_texts.append(self.txt_pg_alt)
+        self.txt_pg_alt.bind("<KeyRelease>", self._on_page_field_change)
+        self._reg_label(tk.Label(right, text="目錄標題（選填；沒填的頁不列入目錄，第 1 頁固定列為「開始閱讀」）：", font=f9b)).pack(anchor="w", pady=(8, 2))
+        self.entry_pg_toc = self._reg_entry(tk.Entry(right, font=("Microsoft JhengHei UI", 10), relief=tk.FLAT, highlightthickness=1))
+        self.entry_pg_toc.pack(fill=tk.X, ipady=3)
+        self.entry_pg_toc.bind("<KeyRelease>", self._on_page_field_change)
+        self._reg_label(tk.Label(
+            right, font=f8, justify="left", anchor="w", wraplength=520,
+            text="一次選很多張時會依檔名排序（2 會排在 10 前面）。封面圖請放在「書籍資訊與匯入 → 圖片資源」，會自動成為第 1 頁。",
+        )).pack(anchor="w", pady=(10, 0))
+
+    def _selected_page(self):
+        sel = self.lst_pages.curselection()
+        if sel and 0 <= int(sel[0]) < len(self.project.pages):
+            return self.project.pages[int(sel[0])]
+        return None
+
+    def _refresh_page_list(self, select: Optional[int] = None) -> None:
+        pages = self.project.pages
+        cur = self.lst_pages.curselection()
+        keep = select if select is not None else (int(cur[0]) if cur else 0)
+        self.lst_pages.delete(0, tk.END)
+        for i, pg in enumerate(pages, 1):
+            mark = "✔替代文字" if (pg.alt or "").strip() else "（無替代文字）"
+            toc = f"　目錄：{pg.toc}" if (pg.toc or "").strip() else ""
+            self.lst_pages.insert(tk.END, f"第 {i} 頁　{pg.name}　{mark}{toc}")
+        if pages:
+            self.lst_pages.selection_set(max(0, min(keep, len(pages) - 1)))
+        self.lbl_pg_count.configure(text=f"共 {len(pages)} 頁" + ("（封面另計）" if "cover" in self.project.assets else "（尚未放封面圖）"))
+        self._show_page_detail()
+
+    def _show_page_detail(self) -> None:
+        pg = self._selected_page()
+        self.txt_pg_alt.delete("1.0", tk.END)
+        self.entry_pg_toc.delete(0, tk.END)
+        if pg:
+            self.txt_pg_alt.insert("1.0", pg.alt or "")
+            self.entry_pg_toc.insert(0, pg.toc or "")
+        self._set_thumb(self.lbl_pg_thumb, pg.data if pg else None, "pgimg")
+
+    def _on_page_field_change(self, _event: object = None) -> None:
+        pg = self._selected_page()
+        if pg is None:
+            return
+        pg.alt = self.txt_pg_alt.get("1.0", "end-1c").strip()
+        pg.toc = self.entry_pg_toc.get().strip()
+        sel = self.lst_pages.curselection()
+        if sel:
+            self._refresh_page_list(select=int(sel[0]))
+
+    def add_pages(self) -> None:
+        paths = filedialog.askopenfilenames(title="選擇頁面圖片（可多選）", filetypes=[("圖片檔案", "*.png *.jpg *.jpeg"), ("所有檔案", "*.*")])
+        if paths:
+            self._add_pages_from(list(paths))
+
+    def _add_pages_from(self, paths: List[str]) -> int:
+        added = 0
+        for pth in sorted(paths, key=_natural_key):
+            if not pth.lower().endswith((".png", ".jpg", ".jpeg")):
+                continue
+            with open(pth, "rb") as fh:
+                self.project.pages.append(eng_models.PageItem(name=os.path.basename(pth), data=fh.read()))
+            added += 1
+        if added:
+            self._refresh_page_list(select=len(self.project.pages) - 1)
+            self._refresh_stats_bar()
+            self.lbl_saved_status.configure(text=f"已加入 {added} 頁")
+        return added
+
+    def swap_page(self) -> None:
+        pg = self._selected_page()
+        if pg is None:
+            return
+        pth = filedialog.askopenfilename(title="換成新圖片", filetypes=[("圖片檔案", "*.png *.jpg *.jpeg"), ("所有檔案", "*.*")])
+        if not pth:
+            return
+        with open(pth, "rb") as fh:
+            pg.data = fh.read()
+        pg.name = os.path.basename(pth)
+        self._refresh_page_list()
+
+    def remove_page(self) -> None:
+        sel = self.lst_pages.curselection()
+        if not sel:
+            return
+        i = int(sel[0])
+        if not messagebox.askyesno("移除頁面", f"移除第 {i + 1} 頁？"):
+            return
+        self.project.pages.pop(i)
+        self._refresh_page_list(select=i)
+        self._refresh_stats_bar()
+
+    def move_page(self, delta: int) -> None:
+        sel = self.lst_pages.curselection()
+        if not sel:
+            return
+        i = int(sel[0])
+        j = i + delta
+        if 0 <= j < len(self.project.pages):
+            pgs = self.project.pages
+            pgs[i], pgs[j] = pgs[j], pgs[i]
+            self._refresh_page_list(select=j)
 
     # Tab 3: Text Fix
     def _build_fix_tab(self) -> None:
@@ -957,9 +1496,9 @@ class JoezEpubWriterGUI:
         epub_row = self._reg_frame(tk.Frame(self.tab_out))
         epub_row.pack(fill=tk.X, pady=(2, 4))
         self.epub_row = epub_row
-        mk(epub_row, "匯出 EPUB 橫版", lambda: self.export_epub("hor"), True)
-        mk(epub_row, "匯出 EPUB 直版", lambda: self.export_epub("ver"), True)
-        mk(epub_row, "兩種都匯出…", lambda: self.export_epub("both"), True)
+        self.btn_epub_hor = mk(epub_row, "匯出 EPUB 橫版", lambda: self.export_epub("hor"), True)
+        self.btn_epub_ver = mk(epub_row, "匯出 EPUB 直版", lambda: self.export_epub("ver"), True)
+        self.btn_epub_both = mk(epub_row, "兩種都匯出…", lambda: self.export_epub("both"), True)
         self.btn_epubcheck = mk(epub_row, "EPUBCheck 驗證", self.run_epubcheck)
         self.var_autocheck = tk.BooleanVar(value=bool(self.cfg.get("auto_check", True)))
         self.chk_autocheck = tk.Checkbutton(epub_row, text="匯出後自動驗證", variable=self.var_autocheck, command=self._save_font_prefs, font=font_n)
@@ -1031,8 +1570,8 @@ class JoezEpubWriterGUI:
         mk(top_btns, "執行檢查", self.run_check, True)
         mk(top_btns, "匯出原稿資料夾 (.zip)", self.export_folder_zip, True)
         mk(top_btns, "匯出 metadata.ini", self.export_metadata_ini)
-        mk(top_btns, "匯出 chars.txt", self.export_chars_txt)
-        mk(top_btns, "匯出 Word (.docx)", self.export_docx_text)
+        self.btn_chars = mk(top_btns, "匯出 chars.txt", self.export_chars_txt)
+        self.btn_docx = mk(top_btns, "匯出 Word (.docx)", self.export_docx_text)
 
         self.lbl_check_summary = self._reg_label(tk.Label(self.tab_out, text="", font=("Microsoft JhengHei UI", 9, "bold")))
         self.lbl_check_summary.pack(anchor="w", pady=(0, 4))
@@ -1060,17 +1599,36 @@ class JoezEpubWriterGUI:
         self.latin_var.set(m.latin_mode)
         self.tcy_entry.delete(0, tk.END)
         self.tcy_entry.insert(0, str(m.tcy_digits))
+        self.var_book_type.set(BOOK_TYPE_PB if m.picture_book else BOOK_TYPE_NOVEL)
+        self.ent_pb_size.delete(0, tk.END)
+        self.ent_pb_size.insert(0, m.pb_size or "auto")
+        self.var_pb_dir.set(PB_DIR_LABELS.get(m.pb_dir, PB_DIR_LABELS["ltr"]))
+        self.var_pb_fit.set(PB_FIT_LABELS.get(m.pb_fit, PB_FIT_LABELS["contain"]))
+        self.ent_pb_bg.delete(0, tk.END)
+        self.ent_pb_bg.insert(0, m.pb_bg or "#ffffff")
+        self.var_pb_copy.set(bool(m.pb_copy))
+        self.var_bg_fit.set(BG_FIT_LABELS.get(m.bg_fit, BG_FIT_LABELS["fill"]))
         self.txt_terms.delete("1.0", tk.END)
         self.txt_terms.insert("1.0", m.terms_text or TERMS_DEFAULT)
         for k, var in self.fix_vars.items():
             var.set(bool(m.fix_opts.get(k, True)))
         self._refresh_assets_ui()
+        self._apply_mode()
+        self._refresh_page_list()
 
     def _save_meta_from_ui(self) -> None:
         m = self.project
         for k, ent in self.meta_entries.items():
             setattr(m, k, ent.get().strip())
         m.summary = self.txt_summary.get("1.0", "end-1c")
+        m.picture_book = self.var_book_type.get() == BOOK_TYPE_PB
+        m.pb_size = self.ent_pb_size.get().strip() or "auto"
+        m.pb_dir = _code_of(PB_DIR_LABELS, self.var_pb_dir.get(), "ltr")
+        m.pb_fit = _code_of(PB_FIT_LABELS, self.var_pb_fit.get(), "contain")
+        bgc = self.ent_pb_bg.get().strip()
+        m.pb_bg = bgc if re.fullmatch(r"#[0-9a-fA-F]{6}", bgc) else "#ffffff"
+        m.pb_copy = bool(self.var_pb_copy.get())
+        m.bg_fit = _code_of(BG_FIT_LABELS, self.var_bg_fit.get(), "fill")
         m.toc_pos = self.toc_var.get()
         m.latin_mode = self.latin_var.get()
         try:
@@ -1202,23 +1760,6 @@ class JoezEpubWriterGUI:
             del self.project.assets[key]
         self._refresh_assets_ui()
 
-    def pick_chapter_image(self) -> None:
-        path = filedialog.askopenfilename(title="選擇本章插圖", filetypes=[("圖片檔案", "*.png *.jpg *.jpeg"), ("所有檔案", "*.*")])
-        if not path:
-            return
-        with open(path, "rb") as f:
-            data = f.read()
-        ch = self.project.chapters[self.project.current_idx]
-        ch.img = AssetItem(name=os.path.basename(path), data=data, path=path)
-        self._load_chapter_to_editor(self.project.current_idx)
-        self._refresh_listbox(keep_selection=True)
-
-    def remove_chapter_image(self) -> None:
-        ch = self.project.chapters[self.project.current_idx]
-        ch.img = None
-        self._load_chapter_to_editor(self.project.current_idx)
-        self._refresh_listbox(keep_selection=True)
-
     # Import (.txt, .html, .htm, .docx, .epub, .zip, .ini, images, fonts)
     def import_files_dialog(self) -> None:
         paths = filedialog.askopenfilenames(
@@ -1266,6 +1807,13 @@ class JoezEpubWriterGUI:
             "字型授權": "font_license",
             "主題": "subjects",
             "簡介": "summary",
+            "底圖填滿": "bg_fit",
+            "繪本": "picture_book",
+            "頁面尺寸": "pb_size",
+            "翻頁方向": "pb_dir",
+            "填滿方式": "pb_fit",
+            "背景色": "pb_bg",
+            "附版權頁": "pb_copy",
         }
         subjects_list: List[str] = []
         in_summary = False
@@ -1295,6 +1843,8 @@ class JoezEpubWriterGUI:
                         in_summary = True
                         if v_clean:
                             sum_lines.append(v_clean)
+                    elif target in ("picture_book", "pb_copy"):
+                        setattr(self.project, target, v_clean.lower() in ("1", "true", "yes", "是"))
                     else:
                         setattr(self.project, target, v_clean)
                     continue
@@ -1409,9 +1959,14 @@ class JoezEpubWriterGUI:
                 self.title_text: str = ""
                 self._in_heading = False
                 self._heading_buf: List[str] = []
+                self._cap = False  # 圖說（div.caption／figcaption）不是內文
 
             def handle_starttag(self, tag: str, attrs) -> None:
                 t = tag.lower()
+                classes = (dict(attrs).get("class") or "").split()
+                if t == "figcaption" or (t == "div" and "caption" in classes):
+                    self._cap = True
+                    return
                 if t in ("h1", "h2", "h3"):
                     self._in_heading = True
                     self._heading_buf = []
@@ -1424,6 +1979,9 @@ class JoezEpubWriterGUI:
 
             def handle_endtag(self, tag: str) -> None:
                 t = tag.lower()
+                if self._cap and t in ("div", "figcaption"):
+                    self._cap = False
+                    return
                 if t in ("h1", "h2", "h3") and self._in_heading:
                     self._in_heading = False
                     ht = "".join(self._heading_buf).strip()
@@ -1438,6 +1996,8 @@ class JoezEpubWriterGUI:
                         self.buf = []
 
             def handle_data(self, data_str: str) -> None:
+                if self._cap:
+                    return
                 if self._in_heading:
                     self._heading_buf.append(data_str)
                 else:
@@ -1514,6 +2074,7 @@ class JoezEpubWriterGUI:
         # .zip＝整本代入：書目與圖片先歸零，再放入 zip 內的版本；取消時還原。Word＝逐章取代（見 _merge_docx）。
         has_zip = any(os.path.splitext(p)[1].lower() == ".zip" for p in paths)
         snap_assets = dict(self.project.assets)
+        snap_pages = list(self.project.pages)
         snap_meta = {k: getattr(self.project, k) for k in META_FIELDS}
         keep_fonts = {k: self.project.assets[k] for k in ("fontR", "fontB") if k in self.project.assets}
         if has_zip:
@@ -1521,12 +2082,15 @@ class JoezEpubWriterGUI:
             for k in META_FIELDS:
                 setattr(self.project, k, getattr(defaults, k))
             self.project.assets = {}
+            self.project.pages = []
         font_batch: Dict[str, AssetItem] = {}
         imported_chapters: List[ChapterItem] = []
         docx_chapters: List[ChapterItem] = []
         docx_target = imported_chapters if has_zip else docx_chapters
         images_by_stem: Dict[str, AssetItem] = {}
-        alts_by_stem: Dict[str, str] = {}
+        inis_by_stem: Dict[str, str] = {}  # 圖片同名 .ini 的原文（替代文字／圖說／版面／目錄標題）
+        pages_new: List[eng_models.PageItem] = []
+        pages_loose = False
         pend_summary: Optional[str] = None
         notes: List[str] = []
 
@@ -1540,8 +2104,7 @@ class JoezEpubWriterGUI:
                     if lo in ("metadata", "index"):
                         self._parse_metadata_ini_text(txt)
                     else:
-                        first_line = next((ln.strip() for ln in txt.splitlines() if ln.strip()), "")
-                        alts_by_stem[stem] = first_line
+                        inis_by_stem[stem] = txt
                 elif ext in (".png", ".jpg", ".jpeg"):
                     asset = AssetItem(name=fname, data=data)
                     if lo == "cover":
@@ -1581,6 +2144,12 @@ class JoezEpubWriterGUI:
             lo = stem.lower()
             try:
                 if ext == ".epub":
+                    if eng_import.is_picture_book_epub(data):  # 固定版式繪本：還原成頁面
+                        tmp_state = eng_models.ProjectState()
+                        eng_import.import_picture_book_epub(data, tmp_state)
+                        self._adopt_picture_book(tmp_state)
+                        pages_new = list(tmp_state.pages)
+                        continue
                     imported_chapters.extend(self._extract_epub_chapters(data))
                 elif ext == ".docx":
                     if fname.startswith("~$"):
@@ -1627,8 +2196,7 @@ class JoezEpubWriterGUI:
                             title=clean_t,
                             kind=kind,
                             body=txt,
-                            img=images_by_stem.get(stem),
-                            alt=alts_by_stem.get(stem, ""),
+                            imgs=eng_import.group_chapter_images(stem, images_by_stem, inis_by_stem),
                         )
                     )
             except Exception as exc:
@@ -1636,14 +2204,42 @@ class JoezEpubWriterGUI:
 
         def restore() -> None:
             self.project.assets = snap_assets
+            self.project.pages = snap_pages
             for k, v in snap_meta.items():
                 setattr(self.project, k, v)
 
-        if has_zip and not imported_chapters:
+        # 繪本頁面：頁_001.png …（有 .ini 就帶入替代文字與目錄標題）；繪本模式下拖入的散圖依檔名排序加入
+        if not pages_new:
+            pages_new = eng_import.collect_pages(images_by_stem, inis_by_stem)
+        if not pages_new and self.project.picture_book and not has_zip:
+            loose = sorted((a for st, a in images_by_stem.items() if not eng_import.PAGE_STEM_RE.match(st)), key=lambda a: _natural_key(a.name))
+            pages_new = [eng_models.PageItem(name=a.name, data=a.data) for a in loose]
+            pages_loose = bool(pages_new)
+
+        if has_zip and not imported_chapters and not pages_new:
             restore()
-            messagebox.showwarning("匯入提醒", "壓縮檔內沒有章節檔（.txt / .html / .docx / .epub），未做任何變更。")
+            messagebox.showwarning("匯入提醒", "壓縮檔內沒有章節檔（.txt / .html / .docx / .epub）或繪本頁面，未做任何變更。")
             self._refresh_all()
             return
+        if pages_new:
+            if has_zip and (snap_pages or any(c.char_count > 0 for c in self.project.chapters)):
+                if not messagebox.askyesno(
+                    "整本代入",
+                    "匯入繪本資料夾 .zip 會「整本換掉」目前的書（頁面、封面、書目）。\n\n"
+                    f"上次備份：{self.project.last_backup}\n建議先匯出目前的 .zip 備份。\n\n按「是」整本換掉；按「否」放棄這次匯入。",
+                ):
+                    restore()
+                    self._load_project_to_ui()
+                    self._refresh_all()
+                    self.lbl_saved_status.configure(text="已取消匯入")
+                    return
+            if pages_loose:
+                self.project.pages.extend(pages_new)
+            else:
+                self.project.pages = pages_new
+            if has_zip and not imported_chapters:
+                self.project.chapters = [ChapterItem(title="第1章", kind="chapter", body="")]
+                self.project.current_idx = 0
         if imported_chapters:
             if pend_summary:
                 self.project.summary = pend_summary
@@ -1678,7 +2274,8 @@ class JoezEpubWriterGUI:
         self._load_project_to_ui()
         self._load_chapter_to_editor(self.project.current_idx)
         self._refresh_all()
-        self.lbl_saved_status.configure(text=f"已匯入 {len(imported_chapters)} 章{dx_msg}")
+        n_pg = f"已匯入 {len(pages_new)} 頁" if pages_new and not imported_chapters else f"已匯入 {len(imported_chapters)} 章"
+        self.lbl_saved_status.configure(text=f"{n_pg}{dx_msg}")
         if notes:
             messagebox.showwarning("匯入提醒", "\n".join(notes))
 
@@ -1698,9 +2295,7 @@ class JoezEpubWriterGUI:
         self.txt_body.insert("1.0", ch.body)
         self.txt_body.edit_modified(False)
 
-        self.lbl_ch_img.configure(text=ch.img.name if ch.img else "尚未選擇圖片")
-        self.entry_ch_alt.delete(0, tk.END)
-        self.entry_ch_alt.insert(0, ch.alt or "")
+        self._refresh_img_list()
         self._update_chapter_word_count()
 
     def _save_editor_to_chapter(self) -> None:
@@ -1710,13 +2305,14 @@ class JoezEpubWriterGUI:
         ch.title = self.entry_ch_title.get().strip() or f"第{self.project.current_idx + 1}章"
         ch.kind = self.kind_var.get()
         ch.body = self.txt_body.get("1.0", "end-1c")
-        ch.alt = self.entry_ch_alt.get().strip()
 
     def _on_chapter_field_change(self, _event: object = None) -> None:
         self._save_editor_to_chapter()
         self._update_chapter_word_count()
         self._refresh_listbox(keep_selection=True)
         self._refresh_stats_bar()
+        if hasattr(self, "lst_imgs"):
+            self._refresh_img_list()  # 內文裡的 [[圖N]] 變動時，更新各圖「放在哪」的狀態
 
     def _on_body_modified(self, _event: object = None) -> None:
         if self.txt_body.edit_modified():
@@ -1829,6 +2425,9 @@ class JoezEpubWriterGUI:
             if not line.strip():
                 out_lines.append("")
                 continue
+            if eng_models.MARKER_LINE_RE.match(line):  # [[圖N]] 位置標記原樣保留
+                out_lines.append(line.strip())
+                continue
             cur_l = line
             if opts.get("quote"):
                 cur_l = cur_l.replace("“", "「").replace("”", "」").replace('"', "」").replace("‘", "『").replace("『", "『").replace("’", "』")
@@ -1907,7 +2506,7 @@ class JoezEpubWriterGUI:
             self.txt_fix_log.insert("1.0", "沒有需要修改的內容。")
             return
         self._undo_snapshot = (
-            [(c.title, c.kind, c.body, c.alt, c.img) for c in self.project.chapters],
+            [(c.title, c.kind, c.body, list(c.imgs)) for c in self.project.chapters],
             self.project.summary,
         )
         for key, _label, _orig, fixed in changed:
@@ -1929,7 +2528,7 @@ class JoezEpubWriterGUI:
             messagebox.showinfo("提示", "沒有可復原的動作。")
             return
         ch_snap, sum_snap = self._undo_snapshot
-        self.project.chapters = [ChapterItem(title=t, kind=k, body=b, alt=a, img=im) for t, k, b, a, im in ch_snap]
+        self.project.chapters = [ChapterItem(title=t, kind=k, body=b, imgs=list(im)) for t, k, b, im in ch_snap]
         self.project.summary = sum_snap
         self._undo_snapshot = None
         self.txt_summary.delete("1.0", tk.END)
@@ -1967,10 +2566,14 @@ class JoezEpubWriterGUI:
                     cnt["wn"] += 1
                     lines.append(f"[⚠ 提醒] {label}字型「{it.name}」{font_subset.fmt_size(len(it.data))} 將完整內嵌；建議勾選「依實際用字縮減內嵌字型」")
         total_chars = sum(c.char_count for c in self.project.chapters)
+        if self.project.picture_book:
+            scope = f"繪本共 {len(self.project.pages)} 頁"
+        else:
+            scope = f"全書共 {len(self.project.chapters)} 章 · {total_chars:,} 字"
         self.lbl_check_summary.configure(
             text=(
                 f"檢查結果：{cnt['ok']} 通過 / {cnt['wn']} 提醒 / {cnt['er']} 錯誤｜"
-                f"全書共 {len(self.project.chapters)} 章 · {total_chars:,} 字｜用字 {nchars:,} 個不重複字元"
+                f"{scope}｜用字 {nchars:,} 個不重複字元"
             )
         )
         self.txt_check_out.delete("1.0", tk.END)
@@ -1989,6 +2592,9 @@ class JoezEpubWriterGUI:
         p = self.project
         if not p.title.strip():
             messagebox.showerror("無法匯出", "尚未填寫書名，請先到「書籍資訊」填寫。")
+            return False
+        if p.picture_book and not p.pages:
+            messagebox.showerror("無法匯出", "繪本還沒有任何頁面，請先到「繪本頁面」加入圖片。")
             return False
         ci = re.sub(r"[^0-9X]", "", (p.isbn or "").upper())
         if ci and not eng_valid.isbn_valid(ci):
@@ -2149,7 +2755,7 @@ class JoezEpubWriterGUI:
     def _union_args(self) -> Tuple[Optional[List[str]], Tuple[str, ...]]:
         """合併字庫的設定：(要讀的資料夾清單 books/ → 根目錄，或 None, 要略過的檔名)。只有勾選合併、縮減啟用、且有來源時才會合併。"""
         on = bool(self.var_union.get()) and bool(self.var_subset.get()) and bool(self.dir_sources)
-        skip = tuple(f"{eng_build.safe_filename(self.project.title)}_{t}.epub" for t in ("橫版", "直版"))  # 本書自己先前輸出的檔不算
+        skip = tuple(f"{eng_build.safe_filename(self.project.title)}_{t}.epub" for t in ("橫版", "直版", "繪本"))  # 本書自己先前輸出的檔不算
         return (layout.book_dirs(self.work_dir) if on else None), skip
 
     def _ensure_server(self) -> int:
@@ -2320,7 +2926,7 @@ class JoezEpubWriterGUI:
         lines = ["已匯出："] + [f"  {pp}（{font_subset.fmt_size(os.path.getsize(pp))}）" for pp in paths]
         if built_list and built_list[0].font_report:
             lines += ["", "字型縮減："] + [f"  {ln}" for ln in built_list[0].font_report]
-        warns = [f"[{'直版' if b.filename.endswith('直版.epub') else '橫版'}] {w}" for b in built_list for w in b.warnings]
+        warns = [f"[{_mode_tag(b.filename)}] {w}" for b in built_list for w in b.warnings]
         if warns:
             lines += ["", f"建置提醒（{len(warns)} 項）："] + [f"  ⚠ {w}" for w in warns]
         lines += ["", "上架前請務必再用「EPUBCheck 驗證」確認 0 errors。"]
@@ -2336,7 +2942,7 @@ class JoezEpubWriterGUI:
         )
 
     def export_epub(self, mode: str) -> None:
-        """mode: 'hor' 橫版 / 'ver' 直版 / 'both' 兩種都匯出。"""
+        """mode: 'hor' 橫版 / 'ver' 直版 / 'both' 兩種都匯出 / 'pb' 繪本（固定版式）。"""
         if self._busy or not self._prepare_export():
             return
         modes = ["hor", "ver"] if mode == "both" else [mode]
@@ -2346,7 +2952,8 @@ class JoezEpubWriterGUI:
             if not folder:
                 return
         else:
-            fname = f"{eng_build.safe_filename(self.project.title)}_{'直版' if mode == 'ver' else '橫版'}.epub"
+            suffix = {"ver": "直版", "pb": "繪本"}.get(mode, "橫版")
+            fname = f"{eng_build.safe_filename(self.project.title)}_{suffix}.epub"
             target = filedialog.asksaveasfilename(
                 title="匯出 EPUB", initialfile=fname, initialdir=self._output_dir(), defaultextension=".epub",
                 filetypes=[("EPUB 電子書", "*.epub"), ("所有檔案", "*.*")],
@@ -2356,6 +2963,8 @@ class JoezEpubWriterGUI:
         state = project_to_state(self.project)
         subset, fmt = self._subset_settings()
         union_dir, skip = self._union_args()
+        if mode == "pb":  # 繪本不內嵌字型，不需縮減／合併字庫
+            subset, union_dir = False, None
 
         def done(built, err) -> None:
             if err is not None:
@@ -2398,12 +3007,12 @@ class JoezEpubWriterGUI:
 
         def job(progress) -> List[Tuple[str, str]]:
             # 驗證的是「實際會輸出的檔案」，所以縮減字型與合併字庫的設定也一併套用
-            built = _do_builds(state, ["hor", "ver"], subset, fmt, union_dir, skip, progress)
+            built = _do_builds(state, ["pb"] if state.meta.picture_book else ["hor", "ver"], subset, fmt, union_dir, skip, progress)
             out: List[Tuple[str, str]] = []
             for b in built:
                 path = os.path.join(tmp, b.filename)
                 b.save(path)
-                tag = "直版" if b.filename.endswith("直版.epub") else "橫版"
+                tag = _mode_tag(b.filename)
                 out.append((tag, eng_valid.run_epubcheck_cli(path, jar)))
             return out
 
@@ -2462,6 +3071,17 @@ class JoezEpubWriterGUI:
                 rows.append(f"{k_lbl}：{val.strip()}")
         if with_fonts:
             rows.extend(font_subset.font_ini_lines(m.assets))  # font：內文字型檔名 / fontB：標題字型檔名
+        if m.bg_fit == "cover":
+            rows.append("底圖填滿：cover")
+        if m.picture_book:
+            rows += [
+                "繪本：1",
+                f"頁面尺寸：{m.pb_size or 'auto'}",
+                f"翻頁方向：{m.pb_dir or 'ltr'}",
+                f"填滿方式：{m.pb_fit or 'contain'}",
+                f"背景色：{m.pb_bg or '#ffffff'}",
+                f"附版權頁：{'1' if m.pb_copy else '0'}",
+            ]
         for subj in re.split(r"[,，\n]", m.subjects or ""):
             if subj.strip():
                 rows.append(f"主題：{subj.strip()}")
@@ -2532,7 +3152,10 @@ class JoezEpubWriterGUI:
                 if fitem.name not in written_fonts:
                     written_fonts.add(fitem.name)
                     zf.writestr(fitem.name, fitem.data)
-            for idx, ch in enumerate(self.project.chapters, 1):
+            if self.project.picture_book:  # 繪本：只有頁面（頁_001.png ＋ 有資料才寫的 .ini）
+                for pname, pdata in eng_export.page_files(project_to_state(self.project)):
+                    zf.writestr(pname, pdata)
+            for idx, ch in enumerate([] if self.project.picture_book else self.project.chapters, 1):
                 prefix = "00" if ch.kind == "preface" else f"{idx:02d}"
                 clean_t = safe_filename(ch.title or f"第{idx}章")
                 if ch.kind == "preface" and "序" not in clean_t:
@@ -2544,11 +3167,8 @@ class JoezEpubWriterGUI:
                 base_ch = f"{prefix}_{clean_t}"
                 body_crlf = (ch.body or "").replace("\r\n", "\n").replace("\n", "\r\n")
                 zf.writestr(f"{base_ch}.txt", ("\ufeff" + body_crlf).encode("utf-8"))
-                if ch.img:
-                    iext = os.path.splitext(ch.img.name)[1] or ".jpg"
-                    zf.writestr(f"{base_ch}{iext}", ch.img.data)
-                    if (ch.alt or "").strip():
-                        zf.writestr(f"{base_ch}.ini", ("\ufeff" + ch.alt.strip() + "\r\n").encode("utf-8"))
+                for iname, idata in eng_export.chapter_image_files(base_ch, ch):  # 第1張＝同名；第N張＝.圖N；有資訊才寫 .ini
+                    zf.writestr(iname, idata)
 
         self.project.last_backup = datetime.now().strftime("%Y-%m-%d %H:%M")
         self._refresh_stats_bar()
@@ -2624,6 +3244,10 @@ class JoezEpubWriterGUI:
             highlightbackground=pal.border,
             highlightcolor=pal.border,
         )
+        for lb in self.themed_lists:
+            lb.configure(bg=pal.bg_input, fg=pal.fg_text, selectbackground=pal.select_bg, selectforeground=pal.select_fg, highlightbackground=pal.border, highlightcolor=pal.border)
+        for tx in self.themed_texts:
+            tx.configure(bg=pal.bg_input, fg=pal.fg_text, insertbackground=pal.fg_text, selectbackground=pal.select_bg, selectforeground=pal.select_fg, highlightbackground=pal.border, highlightcolor=pal.bg_accent)
         for e in self.themed_entries:
             e.configure(bg=pal.bg_input, fg=pal.fg_text, insertbackground=pal.fg_text, highlightbackground=pal.border, highlightcolor=pal.bg_accent)
         for t in [self.txt_summary, self.txt_body, self.txt_terms, self.txt_fix_log, self.txt_check_out]:
@@ -2648,7 +3272,7 @@ class JoezEpubWriterGUI:
         self.chapter_listbox.delete(0, tk.END)
         for i, ch in enumerate(self.project.chapters, 1):
             k_str = kind_zh.get(ch.kind, "正文")
-            img_str = " · 插圖" if ch.img else ""
+            img_str = f" · {len(ch.imgs)}圖" if ch.imgs else ""
             self.chapter_listbox.insert(tk.END, f"{i:02d}. {ch.title or '(無標題)'} [{k_str} · {ch.char_count}字{img_str}]")
         if self.project.chapters:
             idx = max(0, min(self.project.current_idx, len(self.project.chapters) - 1))
@@ -2662,13 +3286,17 @@ class JoezEpubWriterGUI:
         total_chars = sum(ch.char_count for ch in self.project.chapters)
         ch_len = len(self.project.chapters)
         self.lbl_ch_count.configure(text=f"{ch_len} 章")
-        self.lbl_stats_bar.configure(
-            text=f"《{title_str}》｜共 {ch_len} 章 · 合計 {total_chars:,} 字｜備份：{self.project.last_backup}"
-        )
+        if self.project.picture_book:
+            scope = f"繪本共 {len(self.project.pages)} 頁"
+        else:
+            scope = f"共 {ch_len} 章 · 合計 {total_chars:,} 字"
+        self.lbl_stats_bar.configure(text=f"《{title_str}》｜{scope}｜備份：{self.project.last_backup}")
 
     def _refresh_all(self) -> None:
         self._refresh_out_options()
         self._refresh_listbox()
+        if hasattr(self, "lst_pages"):
+            self._refresh_page_list()
         self._update_chapter_word_count()
         self._refresh_stats_bar()
 

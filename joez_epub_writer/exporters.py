@@ -7,12 +7,12 @@ from typing import List, Tuple
 
 try:
     from .epub_builder import ext_of, safe_filename
-    from .importers import build_ini
-    from .models import ProjectState
+    from .importers import build_ini, image_ini_text, page_ini_text
+    from .models import MARKER_LINE_RE, Chapter, ProjectState
 except ImportError:  # 平面資料夾執行時
     from epub_builder import ext_of, safe_filename  # type: ignore
-    from importers import build_ini  # type: ignore
-    from models import ProjectState  # type: ignore
+    from importers import build_ini, image_ini_text, page_ini_text  # type: ignore
+    from models import MARKER_LINE_RE, Chapter, ProjectState  # type: ignore
 
 WNS_ATTR = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'
 XML_HDR = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
@@ -93,6 +93,8 @@ def export_docx_bytes(state: ProjectState) -> bytes:
             if not s:
                 blank = True
                 continue
+            if MARKER_LINE_RE.match(raw):  # [[圖N]] 位置標記不進 Word
+                continue
             if blank and out_ch:
                 out_ch.append(dmark)
             blank = False
@@ -155,6 +157,30 @@ def export_docx_bytes(state: ProjectState) -> bytes:
     return buf.getvalue()
 
 
+def chapter_image_files(stem: str, ch: Chapter) -> List[Tuple[str, bytes]]:
+    """一章的插圖檔：第 1 張＝「章名.png」（與舊版一章一圖相同），第 N 張＝「章名.圖N.png」；有資訊才寫同名 .ini。"""
+    out: List[Tuple[str, bytes]] = []
+    for im in ch.imgs:
+        base = stem if im.n == 1 else f"{stem}.圖{im.n}"
+        out.append((base + (ext_of(im.name) or ".jpg"), im.data))
+        ini = image_ini_text(im)
+        if ini:
+            out.append((base + ".ini", ini.encode("utf-8-sig")))
+    return out
+
+
+def page_files(state: ProjectState) -> List[Tuple[str, bytes]]:
+    """繪本頁面檔：頁_001.png、頁_001.ini（有替代文字或目錄標題才寫）。"""
+    out: List[Tuple[str, bytes]] = []
+    for i, pg in enumerate(state.pages, 1):
+        base = f"頁_{i:03d}"
+        out.append((base + (ext_of(pg.name) or ".jpg"), pg.data))
+        ini = page_ini_text(pg)
+        if ini:
+            out.append((base + ".ini", ini.encode("utf-8-sig")))
+    return out
+
+
 def export_source_zip_bytes(state: ProjectState) -> bytes:
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
@@ -167,7 +193,13 @@ def export_source_zip_bytes(state: ProjectState) -> bytes:
             if key in state.assets:
                 item = state.assets[key]
                 zf.writestr(item.name, item.data)
-        for idx, ch in enumerate(state.chapters):
+        if state.meta.picture_book:  # 繪本：只有頁面（不含小說章節）
+            for name, data in page_files(state):
+                zf.writestr(name, data)
+            return_now = True
+        else:
+            return_now = False
+        for idx, ch in enumerate([] if return_now else state.chapters):
             t = safe_filename(ch.title or "chapter")
             if ch.kind == "preface" and "序" not in t:
                 t = "【序】" + t
@@ -179,8 +211,6 @@ def export_source_zip_bytes(state: ProjectState) -> bytes:
             stem = f"{prefix}_{t}"
             body_crlf = (ch.body or "").replace("\r\n", "\n").replace("\n", "\r\n")
             zf.writestr(stem + ".txt", body_crlf.encode("utf-8-sig"))
-            if ch.img:
-                zf.writestr(stem + (ext_of(ch.img.name) or ".jpg"), ch.img.data)
-                if (ch.alt or "").strip():
-                    zf.writestr(stem + ".ini", (ch.alt.strip() + "\r\n").encode("utf-8-sig"))
+            for name, data in chapter_image_files(stem, ch):
+                zf.writestr(name, data)
     return buf.getvalue()
