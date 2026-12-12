@@ -2,7 +2,7 @@
 
 
 a = Analysis(
-    ['C:/Users/Paul/Desktop/Ultima/JoeZ_EPUB_Writer/run_writer.py'],
+    ['C:/Users/Paul/Desktop/Ultima/lib/run_writer.py'],
     pathex=[],
     binaries=[],
     datas=[],

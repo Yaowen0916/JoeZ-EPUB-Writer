@@ -8,10 +8,10 @@ import sys
 
 def _main() -> None:
     if "--html" in sys.argv[1:]:
-        from joez_epub_writer.server import run_html_cli
+        from lib.server import run_html_cli
 
         sys.exit(run_html_cli())
-    from joez_epub_writer.gui import main
+    from lib.gui import main
 
     main()
 
