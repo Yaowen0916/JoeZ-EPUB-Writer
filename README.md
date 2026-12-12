@@ -73,12 +73,12 @@ Windows 可雙擊 `!start_html.bat`（HTML 版）或 `!start.bat`（Python 版�
 工作資料夾/
 ├── run_writer.py     # Python 版入口；加 --html 開 HTML 版
 ├── lib/              # Python 版程式
-├── JoeZ_epub_Writer_Beta2.html   # HTML 版
 ├── font/             # 原始字型（原料，Python 讀來縮減）
 ├── woff/             # 縮減後字型庫（成品，HTML 自動載入）
 ├── books/            # 其他書籍，合併字庫用
 ├── output/           # Python 版匯出的 EPUB
-└── tools/            # epubcheck，正式驗證用
+├── tools/            # epubcheck，正式驗證用
+└── JoeZ_epub_Writer_Beta2.html   # HTML 版 (用這就夠了)
 ```
 
 原始字型和縮減後字型分開，不會誤把幾十 MB 的大字型塞進 EPUB。換電腦只要搬整個資料夾。
